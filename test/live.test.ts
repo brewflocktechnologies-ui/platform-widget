@@ -283,3 +283,59 @@ describe('the default client', () => {
     expect(Centrifuge.created[0].client.connected).toBe(false);
   });
 });
+
+describe('typing and receipt pushes', () => {
+  it('routes a typing push to onTyping, never to a read', async () => {
+    const typing: unknown[] = [];
+    const live = createLive({ send: (m) => sent.push(m), factory, onTyping: (e) => typing.push(e) });
+    live.accept({ token: 'first.token', endpoint: ENDPOINT });
+    await settle();
+    client!.emit('publication', { channel: 'c', data: { eventId: 'e1', type: 'typing', conversationId: 'conv-1', typing: true } });
+    client!.emit('publication', { channel: 'c', data: { eventId: 'e2', type: 'typing', conversationId: 'conv-1', typing: false } });
+    expect(typing).toEqual([{ conversationId: 'conv-1', typing: true }, { conversationId: 'conv-1', typing: false }]);
+    expect(sent).toEqual([]);
+  });
+
+  it.each([
+    ['no conversation', { type: 'typing', typing: true }],
+    ['an empty conversation id', { type: 'typing', conversationId: '', typing: true }],
+    ['an over-long conversation id', { type: 'typing', conversationId: 'x'.repeat(65), typing: true }],
+    ['a typing flag that is not a boolean', { type: 'typing', conversationId: 'conv-1', typing: 'yes' }],
+    ['no typing flag', { type: 'typing', conversationId: 'conv-1' }],
+  ])('ignores a typing push with %s', async (_case, data) => {
+    const typing: unknown[] = [];
+    const live = createLive({ send: (m) => sent.push(m), factory, onTyping: (e) => typing.push(e) });
+    live.accept({ token: 'first.token', endpoint: ENDPOINT });
+    await settle();
+    client!.emit('publication', { channel: 'c', data });
+    expect(typing).toEqual([]);
+    expect(sent).toEqual([]);
+  });
+
+  it('asks for a read on a receipt update, for either kind', async () => {
+    start();
+    await settle();
+    client!.emit('publication', { channel: 'c', data: { eventId: 'e1', type: 'receipt.updated', conversationId: 'conv-1', seq: 4, kind: 'read' } });
+    client!.emit('publication', { channel: 'c', data: { eventId: 'e2', type: 'receipt.updated', conversationId: 'conv-1', seq: 5, kind: 'delivered' } });
+    expect(sent).toEqual([{ type: 'chat-refresh' }, { type: 'chat-refresh' }]);
+  });
+
+  it.each([
+    ['an unknown kind', { type: 'receipt.updated', conversationId: 'conv-1', seq: 4, kind: 'seen' }],
+    ['a fractional seq', { type: 'receipt.updated', conversationId: 'conv-1', seq: 1.5, kind: 'read' }],
+    ['no seq', { type: 'receipt.updated', conversationId: 'conv-1', kind: 'read' }],
+    ['no conversation', { type: 'receipt.updated', seq: 4, kind: 'read' }],
+  ])('ignores a receipt update with %s', async (_case, data) => {
+    start();
+    await settle();
+    client!.emit('publication', { channel: 'c', data });
+    expect(sent).toEqual([]);
+  });
+
+  it('works without an onTyping listener', async () => {
+    start();
+    await settle();
+    client!.emit('publication', { channel: 'c', data: { type: 'typing', conversationId: 'conv-1', typing: true } });
+    expect(sent).toEqual([]);
+  });
+});

@@ -389,8 +389,10 @@ export interface EmbedChat {
   // Settings for features of the chat backend. Read and carried in the snippet now; the panel shows them once the backend lands.
   /** Dots while the agent is typing. */
   typingIndicator: boolean;
-  /** Sent, delivered and read ticks on the visitor's messages. */
+  /** Sent, delivered and seen ticks on the visitor's messages. */
   deliveryTicks: boolean;
+  /** A soft chime when an agent's message arrives (core mode; the host page plays it). */
+  sound: boolean;
   /** A voice call action in the header. */
   voiceCall: boolean;
   /** A video call action in the header. */
@@ -452,8 +454,9 @@ export const CHAT_DEFAULTS: Readonly<EmbedChat> = {
   maxLength: 0,
   poweredBy: '',
   poweredByLink: '',
-  typingIndicator: false,
-  deliveryTicks: false,
+  typingIndicator: true,
+  deliveryTicks: true,
+  sound: true,
   voiceCall: false,
   videoCall: false,
   prechat: false,
@@ -785,8 +788,9 @@ export function readChat(dataset: DOMStringMap): EmbedChat {
     maxLength: readCount(dataset, 'maxLength', 'data-max-length', CHAT_MAX_MESSAGE_LENGTH, 0),
     poweredBy: readCopy(dataset, 'poweredBy', 'data-powered-by', CHAT_NAME_MAX_LENGTH),
     poweredByLink: readUrl(dataset, 'poweredByLink', 'data-powered-by-link') ?? '',
-    typingIndicator: readFlag(dataset, 'typingIndicator', 'data-typing-indicator', false),
-    deliveryTicks: readFlag(dataset, 'deliveryTicks', 'data-delivery-ticks', false),
+    typingIndicator: readFlag(dataset, 'typingIndicator', 'data-typing-indicator', true),
+    deliveryTicks: readFlag(dataset, 'deliveryTicks', 'data-delivery-ticks', true),
+    sound: readFlag(dataset, 'sound', 'data-sound', true),
     voiceCall: readFlag(dataset, 'voiceCall', 'data-voice-call', false),
     videoCall: readFlag(dataset, 'videoCall', 'data-video-call', false),
     prechat: readFlag(dataset, 'prechat', 'data-prechat', false),

@@ -24,9 +24,10 @@
  * agent's presence, expand, the options menu items, the end-chat dialog's copy,
  * the welcome card (or none) with its logo image and team avatars, a consent
  * note, the quick replies under the agent's first message, the composer's
- * placeholder and tools, and a "Powered by" footer. The settings for the chat
- * backend's features (typing indicator, delivery ticks, calls, pre- and
- * post-chat forms) are read but wait for the backend.
+ * placeholder and tools, and a "Powered by" footer. In core mode the typing
+ * indicator and delivery ticks are live (`data-typing-indicator`,
+ * `data-delivery-ticks`); the settings for calls and pre- and post-chat forms
+ * are read but wait for the backend.
  *
  * Two modes. Without the backend (`params.core` unset) the conversation is local and
  * the composer is enabled only while the host-signed session is authenticated
@@ -37,7 +38,7 @@
  * the realtime connection (`./live`). No attachments in core mode.
  */
 import '@ds/lit/define';
-import { isIconName, type CropDetail, type DsChatComposer, type DsChatStatus, type DsWelcomeCard, type ExpandDetail, type IconName, type MessageSender } from '@ds/lit';
+import { isIconName, type CropDetail, type DsChatComposer, type DsChatStatus, type DsWelcomeCard, type ExpandDetail, type IconName, type MessageDelivery, type MessageSender, type SendDetail } from '@ds/lit';
 import { applySelection } from '@ds/engine';
 import { adoptStyles, embedTokenRule } from '@ds/engine/embed';
 import { html, nothing, render, type TemplateResult } from 'lit';
@@ -70,7 +71,15 @@ interface ChatMessage {
   time: string;
   /** A picture the visitor sent (a PNG data URL from the cropper). */
   image?: string;
+  /** Core mode: the ticks of an own message. */
+  delivery?: MessageDelivery;
 }
+
+/** The agent's typing indicator goes after this long without a fresh `typing: true`. */
+export const AGENT_TYPING_MS = 6000;
+/** Ticks, as the kit's bubble names them: a message the agent has seen is `read`, which we call Seen. */
+const lastAgentSeq = (messages: ChatMessageView[]): number => messages.reduce((top, m) => (m.sender === 'other' ? Math.max(top, m.seq) : top), 0);
+const DELIVERY: Record<NonNullable<ChatMessageView['status']>, MessageDelivery> = { sent: 'sent', delivered: 'delivered', seen: 'read' };
 
 type View = 'welcome' | 'chat' | 'closed';
 type Overlay = '' | 'options' | 'attach' | 'emoji';
@@ -170,8 +179,26 @@ function start(params: PanelParams): void {
   /** Core mode: the conversation is the loader's; this is what it last said. */
   const core = Boolean(params.core);
   let coreAuth: CoreAuth = CORE_CONNECTING;
-  const coreChat = { messages: [] as ChatMessageView[], conversation: 'none' as ChatConversationState, hidden: new Set<string>() };
+  const coreChat = { messages: [] as ChatMessageView[], conversation: 'none' as ChatConversationState, id: '', hidden: new Set<string>() };
   let live: Live | undefined;
+  /** The agent is typing (a `typing` push for the shown conversation, fresh within `AGENT_TYPING_MS`). */
+  let agentTyping = false;
+  let typingTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The last `chat-typing` sent to the loader. */
+  let visitorTyping = false;
+  const typingOn = core && chat.typingIndicator;
+  const setAgentTyping = (on: boolean) => {
+    clearTimeout(typingTimer);
+    if (on) typingTimer = setTimeout(() => setAgentTyping(false), AGENT_TYPING_MS);
+    if (on === agentTyping) return;
+    agentTyping = on;
+    update();
+  };
+  const tellTyping = (typing: boolean) => {
+    if (!typingOn || (!typing && !visitorTyping)) return;
+    visitorTyping = typing;
+    post(params, { type: 'chat-typing', typing });
+  };
   let sentOnce = false;
 
   const onAuthChange = () => {
@@ -203,7 +230,8 @@ function start(params: PanelParams): void {
     if (!core) return state.messages;
     const shown = coreVisible().flatMap((m): ChatMessage[] => {
       const sender: MessageSender = m.sender;
-      const bubble = { id: m.id, sender, author: sender === 'own' ? (visitorName() ?? 'You') : sender === 'other' ? chat.agentName : '', text: m.text, time: time(m.at) };
+      const delivery = chat.deliveryTicks && sender === 'own' ? (m.pending ? 'sending' : m.status ? DELIVERY[m.status] : undefined) : undefined;
+      const bubble: ChatMessage = { id: m.id, sender, author: sender === 'own' ? (visitorName() ?? 'You') : sender === 'other' ? chat.agentName : '', text: m.text, time: time(m.at), delivery };
       return m.failed ? [bubble, { id: `${m.id}:failed`, sender: 'system', author: '', text: NOT_SENT, time: '' }] : [bubble];
     });
     return shown.length ? shown : [greeting()];
@@ -259,6 +287,7 @@ function start(params: PanelParams): void {
         sentOnce = true;
         post(params, { type: 'visitor-message' });
       }
+      tellTyping(false);
       post(params, { type: 'chat-send', text: text.trim(), clientMessageId: crypto.randomUUID() });
       state.replies = [];
       update();
@@ -467,9 +496,11 @@ function start(params: PanelParams): void {
             messagesShown(),
             (m) => m.id,
             (m) => html`<ds-message-bubble sender=${m.sender} author=${m.author} time=${m.sender === 'system' ? '' : m.time}
+              delivery=${m.delivery ?? nothing} delivery-label=${m.delivery === 'read' ? 'Seen' : nothing}
               >${m.image ? html`<img slot="attachment" src=${m.image} alt="Picture you sent" />` : nothing}${m.text}</ds-message-bubble
             >`,
           )}
+          ${agentTyping ? html`<ds-typing-indicator label="${chat.agentName} is typing…"></ds-typing-indicator>` : nothing}
         </ds-message-list>`;
     }
   };
@@ -528,6 +559,7 @@ function start(params: PanelParams): void {
                   ?emoji=${chat.emoji}
                   ?emoji-open=${state.overlay === 'emoji'}
                   @ds-send=${(e: CustomEvent<{ text: string }>) => send(e.detail.text)}
+                  @ds-draft-change=${(e: CustomEvent<SendDetail>) => tellTyping(Boolean(e.detail.text.trim()))}
                   @ds-attach=${() => toggleOverlay('attach')}
                   @ds-emoji-toggle=${() => toggleOverlay('emoji')}
                 ></ds-chat-composer>`
@@ -592,6 +624,8 @@ function start(params: PanelParams): void {
       case 'chat-state':
         if (!core) break;
         coreChat.conversation = message.conversation;
+        if (message.id !== coreChat.id || message.conversation === 'closed') setAgentTyping(false);
+        coreChat.id = message.id ?? '';
         // An open conversation found at the start (a signed-in customer's) skips the welcome card; a closed one ends the chat.
         if (message.conversation === 'closed' && state.view === 'chat') setView('closed');
         else if ((message.conversation === 'queued' || message.conversation === 'with-agent') && state.view === 'welcome') startChat();
@@ -599,12 +633,19 @@ function start(params: PanelParams): void {
         break;
       case 'chat-messages':
         if (!core) break;
+        // An agent message ends the typing indicator.
+        if (agentTyping && lastAgentSeq(message.messages) > lastAgentSeq(coreChat.messages)) setAgentTyping(false);
         coreChat.messages = message.messages;
         update();
         break;
       case 'chat-realtime':
         if (!core) break;
-        live ??= createLive({ send: (out) => post(params, out) });
+        live ??= createLive({
+          send: (out) => post(params, out),
+          onTyping: ({ conversationId, typing }) => {
+            if (typingOn && coreChat.id && conversationId === coreChat.id) setAgentTyping(typing);
+          },
+        });
         live.accept(message);
         break;
       case 'layout':

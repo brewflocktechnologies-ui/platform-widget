@@ -37,6 +37,9 @@ export interface ChatConversation {
   lifecycle: 'OPEN' | 'CLOSED';
   handlingState: string;
   lastMessageSeq: number;
+  /** The highest message seq the agent side has read / received (0: none or an older core). */
+  peerLastReadSeq: number;
+  peerLastDeliveredSeq: number;
 }
 
 export interface ChatMessage {
@@ -82,7 +85,7 @@ function toSession(body: unknown): ChatSession {
 
 function toConversation(body: unknown): ChatConversation {
   if (!isObject(body) || !str(body.id) || (body.lifecycle !== 'OPEN' && body.lifecycle !== 'CLOSED')) return invalid('conversation');
-  return { id: body.id as string, lifecycle: body.lifecycle, handlingState: str(body.handlingState), lastMessageSeq: count(body.lastMessageSeq) };
+  return { id: body.id as string, lifecycle: body.lifecycle, handlingState: str(body.handlingState), lastMessageSeq: count(body.lastMessageSeq), peerLastReadSeq: count(body.peerLastReadSeq), peerLastDeliveredSeq: count(body.peerLastDeliveredSeq) };
 }
 
 function toMessage(body: unknown): ChatMessage {
@@ -205,6 +208,16 @@ export class CoreClient {
 
   async markRead(id: string, lastReadSeq: number): Promise<void> {
     await this.#call('PUT', `/conversations/${encodeURIComponent(id)}/read-cursor`, { body: { lastReadSeq } });
+  }
+
+  /** The highest message received on this device. Core: 422 `CHAT_CURSOR_OUT_OF_RANGE` above the latest seq. */
+  async markDelivered(id: string, lastDeliveredSeq: number): Promise<void> {
+    await this.#call('PUT', `/conversations/${encodeURIComponent(id)}/delivered-cursor`, { body: { lastDeliveredSeq } });
+  }
+
+  /** The visitor started or stopped typing (best effort; answered 204). */
+  async typing(id: string, typing: boolean): Promise<void> {
+    await this.#call('POST', `/conversations/${encodeURIComponent(id)}/typing`, { body: { typing } });
   }
 
   async close(id: string): Promise<ChatConversation> {

@@ -16,7 +16,10 @@ import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } fr
 import { readEmbedConfig } from '../src/config';
 import { mountChatWidget } from '../src/launcher';
 import { envelope, parseLoaderMessage, type LoaderMessage, type PanelMessage } from '../src/protocol';
+import { chime } from '../src/chat/chime';
 import { PANEL_READY_TIMEOUT_MS, WIDGET_TAG, type DsChatWidget, type GetToken, type WidgetOptions } from '../src/widget';
+
+vi.mock('../src/chat/chime', () => ({ chime: vi.fn() })); // the chunk that makes the sound
 
 const BASE = 'https://cdn.example/';
 const PANEL_ORIGIN = 'https://cdn.example';
@@ -582,16 +585,19 @@ describe('core mode (the chat backend, called from the host page)', () => {
   const ID = '3f2b8c1e-5a4d-4e9b-9c11-0a1b2c3d4e5f';
   let calls: { method: string; path: string; init: RequestInit; body: unknown }[];
   let stored: { clientMessageId: string; body: string } | undefined;
+  /** An agent message (seq 2) in the conversation, once set. */
+  let agentText: string | undefined;
 
   const reply = (path: string, method: string): Response => {
     if (path === '/bootstrap') return Response.json({ sessionToken: 'tok-1', expiresAt: new Date(Date.now() + 3_600_000).toISOString(), contactId: 'c-1', authenticated: false }, { status: 201 });
-    if (path === '/session/revoke') return new Response(null, { status: 204 });
+    if (path === '/session/revoke' || path.endsWith('/typing') || path.endsWith('/delivered-cursor') || path.endsWith('/read-cursor')) return new Response(null, { status: 204 });
     if (path === '/realtime/token') return Response.json({ token: 'rt.token', expiresAt: '2026-12-16T10:05:00Z', channels: [], endpoint: 'ws://realtime.platform.localhost/connection/websocket' });
-    const conversation = { id: 'conv-1', lifecycle: path.endsWith('/close') ? 'CLOSED' : 'OPEN', handlingState: 'QUEUED', lastMessageSeq: stored ? 1 : 0 };
+    const conversation = { id: 'conv-1', lifecycle: path.endsWith('/close') ? 'CLOSED' : 'OPEN', handlingState: 'QUEUED', lastMessageSeq: (stored ? 1 : 0) + (agentText ? 1 : 0) };
     if (path === '/conversations' && method === 'GET') return Response.json({ items: [] });
     if (path === '/conversations') return Response.json(conversation, { status: 201 });
     if (path.includes('/messages')) {
       const items = stored ? [{ id: 'm-1', seq: 1, senderType: 'CUSTOMER', clientMessageId: stored.clientMessageId, body: stored.body, createdAt: new Date().toISOString() }] : [];
+      if (agentText) items.push({ id: 'm-2', seq: 2, senderType: 'AGENT', clientMessageId: '', body: agentText, createdAt: new Date().toISOString() });
       return Response.json({ items, lastMessageSeq: items.length, hasMore: false });
     }
     return Response.json(conversation);
@@ -600,6 +606,8 @@ describe('core mode (the chat backend, called from the host page)', () => {
   beforeEach(() => {
     calls = [];
     stored = undefined;
+    agentText = undefined;
+    vi.mocked(chime).mockClear();
     fetchMock.mockImplementation(async (input, init) => {
       const url = String(input);
       if (!url.startsWith(API)) return new Response('', { status: 404 });
@@ -679,7 +687,7 @@ describe('core mode (the chat backend, called from the host page)', () => {
       expect(last).toMatchObject({ messages: [{ id: expect.any(String), sender: 'own', text: 'Where is my order?' }] });
       expect((last as { messages: { pending?: boolean }[] }).messages[0].pending).toBeUndefined();
     });
-    expect(postedMessages(posted)).toContainEqual({ type: 'chat-state', conversation: 'queued' });
+    expect(postedMessages(posted)).toContainEqual({ type: 'chat-state', conversation: 'queued', id: expect.any(String) });
   });
 
   it('closes the conversation when the panel ends the chat, and reads on request', async () => {
@@ -688,7 +696,7 @@ describe('core mode (the chat backend, called from the host page)', () => {
     await fromPanel(widget, panel, { type: 'ready' });
     await vi.waitFor(() => expect(postedMessages(posted)).toContainEqual({ type: 'chat-session', status: 'ready' }));
     await fromPanel(widget, panel, { type: 'chat-send', text: 'Hi', clientMessageId: ID });
-    await vi.waitFor(() => expect(postedMessages(posted)).toContainEqual({ type: 'chat-state', conversation: 'queued' }));
+    await vi.waitFor(() => expect(postedMessages(posted)).toContainEqual({ type: 'chat-state', conversation: 'queued', id: expect.any(String) }));
     const before = apiCalls().filter((c) => c === 'GET /conversations/conv-1').length;
     await fromPanel(widget, panel, { type: 'chat-refresh' });
     await vi.waitFor(() => expect(apiCalls().filter((c) => c === 'GET /conversations/conv-1').length).toBeGreaterThan(before));
@@ -696,7 +704,7 @@ describe('core mode (the chat backend, called from the host page)', () => {
     await vi.waitFor(() => expect(apiCalls()).toContain('POST /realtime/token'));
     await fromPanel(widget, panel, { type: 'chat-end' });
     await vi.waitFor(() => expect(apiCalls()).toContain('POST /conversations/conv-1/close'));
-    await vi.waitFor(() => expect(postedMessages(posted)).toContainEqual({ type: 'chat-state', conversation: 'closed' }));
+    await vi.waitFor(() => expect(postedMessages(posted)).toContainEqual({ type: 'chat-state', conversation: 'closed', id: expect.any(String) }));
   });
 
   it('hears the realtime client: live slows the reads down', async () => {
@@ -706,6 +714,54 @@ describe('core mode (the chat backend, called from the host page)', () => {
     await fromPanel(widget, panel, { type: 'chat-live', live: true });
     await fromPanel(widget, panel, { type: 'chat-live', live: false });
     expect(postedMessages(posted)).not.toContainEqual(expect.objectContaining({ type: 'chat-live' }));
+  });
+
+it('tells core when the visitor types (the panel’s chat-typing), only once there is a conversation', async () => {
+    const widget = await mount(options(CORE_ATTRIBUTES()));
+    const { panel, posted } = await openPanel(widget);
+    await fromPanel(widget, panel, { type: 'ready' });
+    await vi.waitFor(() => expect(postedMessages(posted)).toContainEqual({ type: 'chat-session', status: 'ready' }));
+    await fromPanel(widget, panel, { type: 'chat-typing', typing: true });
+    expect(apiCalls().filter((c) => c.endsWith('/typing'))).toEqual([]);
+    await fromPanel(widget, panel, { type: 'chat-send', text: 'Hi', clientMessageId: ID });
+    await vi.waitFor(() => expect(postedMessages(posted)).toContainEqual({ type: 'chat-state', conversation: 'queued', id: expect.any(String) }));
+    await fromPanel(widget, panel, { type: 'chat-typing', typing: true });
+    await vi.waitFor(() => expect(apiCalls()).toContain('POST /conversations/conv-1/typing'));
+    expect(calls.find((c) => c.path.endsWith('/typing'))!.body).toEqual({ typing: true });
+  });
+
+  describe('an agent message while the panel is closed', () => {
+    async function closedWithConversation(dataset: Record<string, string> = {}) {
+      const widget = await mount(options({ ...CORE_ATTRIBUTES(), ...dataset }));
+      const { panel, posted } = await openPanel(widget);
+      await fromPanel(widget, panel, { type: 'ready' });
+      await vi.waitFor(() => expect(postedMessages(posted)).toContainEqual({ type: 'chat-session', status: 'ready' }));
+      await fromPanel(widget, panel, { type: 'chat-send', text: 'Hi', clientMessageId: ID });
+      await vi.waitFor(() => expect(postedMessages(posted)).toContainEqual({ type: 'chat-state', conversation: 'queued', id: expect.any(String) }));
+      await toggleLauncher(widget, false);
+      return { widget, panel };
+    }
+    const agentSays = async (widget: DsChatWidget, panel: Window) => {
+      agentText = 'Hello, how can I help?';
+      await fromPanel(widget, panel, { type: 'chat-refresh' });
+      await vi.waitFor(() => expect(launcherOf(widget).unread).toBe(1));
+    };
+
+    it('counts on the launcher’s badge, plays the chime, and clears the count when the panel opens', async () => {
+      const { widget, panel } = await closedWithConversation();
+      expect(launcherOf(widget).unread).toBe(0);
+      await agentSays(widget, panel);
+      await vi.waitFor(() => expect(chime).toHaveBeenCalledTimes(1));
+      await toggleLauncher(widget, true);
+      expect(launcherOf(widget).unread).toBe(0);
+    });
+
+    it('is silent with data-sound="false", but still counts', async () => {
+      const { widget, panel } = await closedWithConversation({ sound: 'false' });
+      await agentSays(widget, panel);
+      await new Promise((done) => setTimeout(done, 20));
+      expect(chime).not.toHaveBeenCalled();
+    });
   });
 
   it('stops everything and revokes the session when the widget is removed from the page', async () => {

@@ -65,7 +65,7 @@ describe('CoreClient', () => {
       return Response.json(CONVERSATION, { status: 201 });
     });
     await client.bootstrap();
-    expect(await client.conversations()).toEqual([{ id: 'conv-1', lifecycle: 'OPEN', handlingState: 'QUEUED', lastMessageSeq: 1 }]);
+    expect(await client.conversations()).toEqual([{ id: 'conv-1', lifecycle: 'OPEN', handlingState: 'QUEUED', lastMessageSeq: 1, peerLastReadSeq: 0, peerLastDeliveredSeq: 0 }]);
     expect((await client.createConversation(ID, 'Hello')).id).toBe('conv-1');
     expect((await client.conversation('conv-1')).lifecycle).toBe('OPEN');
     expect(await client.messages('conv-1', 7, 50)).toEqual({ items: [{ id: 'm-1', seq: 1, sender: 'CUSTOMER', clientMessageId: ID, body: 'Hi', at: Date.parse(MESSAGE.createdAt) }], lastMessageSeq: 1, hasMore: true });
@@ -82,6 +82,37 @@ describe('CoreClient', () => {
       ['PUT', '/conversations/conv-1/read-cursor', { lastReadSeq: 5 }],
       ['POST', '/conversations/conv-1/close', undefined],
     ]);
+  });
+
+  it('reads the other side’s cursors from a conversation (missing or invalid: 0)', async () => {
+    const answers = [{ ...CONVERSATION, peerLastReadSeq: 3, peerLastDeliveredSeq: 5 }, CONVERSATION, { ...CONVERSATION, peerLastReadSeq: -1, peerLastDeliveredSeq: '2' }];
+    const { client } = setup(({ url }) => (url.endsWith('/bootstrap') ? Response.json(SESSION, { status: 201 }) : Response.json(answers.shift())));
+    await client.bootstrap();
+    expect(await client.conversation('conv-1')).toMatchObject({ peerLastReadSeq: 3, peerLastDeliveredSeq: 5 });
+    expect(await client.conversation('conv-1')).toMatchObject({ peerLastReadSeq: 0, peerLastDeliveredSeq: 0 });
+    expect(await client.conversation('conv-1')).toMatchObject({ peerLastReadSeq: 0, peerLastDeliveredSeq: 0 });
+  });
+
+  it('puts the delivered cursor and posts typing, with their bodies, and takes the empty 204', async () => {
+    const { client, calls } = setup(({ url }) => {
+      if (url.endsWith('/bootstrap')) return Response.json(SESSION, { status: 201 });
+      return url.endsWith('/typing') ? new Response(null, { status: 204 }) : Response.json({ conversationId: 'conv-1', lastDeliveredSeq: 4 });
+    });
+    await client.bootstrap();
+    await expect(client.markDelivered('conv-1', 4)).resolves.toBeUndefined();
+    await expect(client.typing('conv-1', true)).resolves.toBeUndefined();
+    await expect(client.typing('conv-1', false)).resolves.toBeUndefined();
+    expect(calls.slice(1).map(({ url, init }) => [init.method, url.slice(BASE.length), JSON.parse(String(init.body)), init.headers['X-Chat-Session']])).toEqual([
+      ['PUT', '/conversations/conv-1/delivered-cursor', { lastDeliveredSeq: 4 }, 'tok-1'],
+      ['POST', '/conversations/conv-1/typing', { typing: true }, 'tok-1'],
+      ['POST', '/conversations/conv-1/typing', { typing: false }, 'tok-1'],
+    ]);
+  });
+
+  it('reports a refused delivered cursor with the problem code', async () => {
+    const { client } = setup(({ url }) => (url.endsWith('/bootstrap') ? Response.json(SESSION, { status: 201 }) : Response.json({ code: 'CHAT_CURSOR_OUT_OF_RANGE' }, { status: 422 })));
+    await client.bootstrap();
+    await expect(client.markDelivered('conv-1', 99)).rejects.toMatchObject({ status: 422, code: 'CHAT_CURSOR_OUT_OF_RANGE' });
   });
 
   it('keeps the same clientMessageId when the caller retries the same text', async () => {

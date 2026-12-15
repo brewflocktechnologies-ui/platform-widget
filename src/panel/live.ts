@@ -3,8 +3,9 @@
  *
  * The loader sends a connection token and the WebSocket address (`chat-realtime`); the channels are in the token
  * (server-side subscriptions), so there is nothing to subscribe to here. A push carries identifiers only
- * (`message.created`, `conversation.updated`): it just tells the loader to read the conversation again
- * (`chat-refresh`), and the loader reads over REST. Delivery is best effort, so a (re)connection also asks for a read.
+ * (`message.created`, `conversation.updated`, `receipt.updated`, ...): it just tells the loader to read the conversation again
+ * (`chat-refresh`), and the loader reads over REST. A `receipt.updated` must be well formed (conversation, seq, kind),
+ * else it is ignored. A `typing` push is not a read: it goes to `onTyping` (the panel's indicator). Delivery is best effort, so a (re)connection also asks for a read.
  *
  * `chat-live` tells the loader whether the connection is up: it polls every 30 s instead of every 3 s while it is.
  * A token the client needs again (expiry, reconnect) is asked from the loader (`chat-realtime-request`) and
@@ -50,11 +51,18 @@ export interface Live {
 export interface LiveOptions {
   send: (message: PanelMessage) => void;
   factory?: LiveFactory;
+  /** The agent started or stopped typing in a conversation (the panel checks it is the shown one). */
+  onTyping?: (event: { conversationId: string; typing: boolean }) => void;
 }
 
-const isPush = (data: unknown): boolean => typeof data === 'object' && data !== null && !Array.isArray(data) && typeof (data as { type?: unknown }).type === 'string';
+type Push = { type?: unknown; conversationId?: unknown; typing?: unknown; seq?: unknown; kind?: unknown };
+const isRecord = (data: unknown): data is Push => typeof data === 'object' && data !== null && !Array.isArray(data);
+const isId = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length <= 64;
+/** Any typed push means 'read again' (message.created, conversation.closed, ...), but a `receipt.updated` must carry what core sends. */
+const isRefresh = (data: Push): boolean =>
+  typeof data.type === 'string' && (data.type !== 'receipt.updated' || (isId(data.conversationId) && Number.isSafeInteger(data.seq) && (data.kind === 'read' || data.kind === 'delivered')));
 
-export function createLive({ send, factory = defaultFactory }: LiveOptions): Live {
+export function createLive({ send, factory = defaultFactory, onTyping }: LiveOptions): Live {
   let client: LiveClient | undefined;
   let starting = false;
   let stopped = false;
@@ -117,7 +125,11 @@ export function createLive({ send, factory = defaultFactory }: LiveOptions): Liv
       if (isFinal(context?.code)) reconnectLater(connection);
     });
     connection.on('publication', (context: { data?: unknown }) => {
-      if (isPush(context?.data)) send({ type: 'chat-refresh' });
+      const data = context?.data;
+      if (!isRecord(data)) return;
+      if (data.type === 'typing') {
+        if (isId(data.conversationId) && typeof data.typing === 'boolean') onTyping?.({ conversationId: data.conversationId, typing: data.typing });
+      } else if (isRefresh(data)) send({ type: 'chat-refresh' });
     });
   };
 
