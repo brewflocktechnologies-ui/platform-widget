@@ -711,3 +711,258 @@ describe('composer tools', () => {
     expect(bubbles()).toHaveLength(1);
   });
 });
+
+describe('core mode (the chat backend)', () => {
+  const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+  const message = (id: string, sender: 'own' | 'other' | 'system', text: string, extra: Record<string, unknown> = {}) => ({ id, seq: 1, sender, text, at: 1_700_000_000_000, ...extra });
+  const startCore = (query: Record<string, string> = {}) => startPanel({ query: { core: '1', ...query } });
+  const ready = (panel: Panel) => fromHost(panel, { type: 'chat-session', status: 'ready' });
+  const withMessages = (panel: Panel, messages: ReturnType<typeof message>[]) => fromHost(panel, { type: 'chat-messages', messages } as LoaderMessage);
+  const sentToLoader = (panel: Panel) => postedTo(panel).filter((m) => m?.type === 'chat-send');
+
+  it('asks nothing of the host’s session: no token request, no session endpoint', async () => {
+    const panel = await startCore();
+    expect(postedTo(panel)).toEqual([{ type: 'ready' }, { type: 'resize', size: 'regular' }]);
+    expect(main().dataset.auth).toBe('connecting');
+    expect(statusText()).toBe('Connecting…');
+    await fromHost(panel, { type: 'auth', token: 'header.payload.signature' }); // not for core mode
+    await fromHost(panel, { type: 'auth-unavailable' });
+    expect(fetchMock.mock.calls.map(([url]) => String(url))).not.toContain(SESSION_URL);
+    expect(main().dataset.auth).toBe('connecting');
+  });
+
+  it('ignores the chat messages when it is not in core mode', async () => {
+    const panel = await startPanel();
+    await fromHost(panel, { type: 'chat-session', status: 'ready' });
+    expect(main().dataset.auth).toBe('connecting');
+  });
+
+  it('enables the composer once the loader says the session is ready, and greets by name when told it', async () => {
+    const panel = await startCore();
+    await fire('ds-welcome-card', 'ds-start');
+    expect(composer()!.hasAttribute('disabled')).toBe(true);
+    expect(composer()!.getAttribute('placeholder')).toBe('Connecting…');
+    await fromHost(panel, { type: 'chat-session', status: 'ready', name: 'Ada Lovelace' });
+    expect(main().dataset.auth).toBe('authenticated');
+    expect(composer()!.hasAttribute('disabled')).toBe(false);
+    expect(composer()!.getAttribute('placeholder')).toBe('Write a message…');
+    expect(statusText()).toBe('');
+  });
+
+  it.each([
+    ['origin', 'This chat is not available from this site'],
+    ['disabled', 'Chat is turned off'],
+    ['sign-in', 'Sign-in required'],
+    ['busy', 'Busy: try again in a minute'],
+    ['error', 'Chat could not connect'],
+  ] as const)('says why the chat is unavailable: %s', async (reason, text) => {
+    const panel = await startCore();
+    await fromHost(panel, { type: 'chat-session', status: 'unavailable', reason });
+    await fire('ds-welcome-card', 'ds-start');
+    expect(main().dataset.auth).toBe('unauthenticated');
+    expect(statusText()).toBe(text);
+    expect(composer()!.hasAttribute('disabled')).toBe(true);
+    expect(composer()!.getAttribute('placeholder')).toBe(text);
+    await fire('ds-chat-composer', 'ds-send', { text: 'Hello' });
+    expect(sentToLoader(panel)).toEqual([]);
+  });
+
+  it('shows the loader’s messages, the agent under its brand name, with a greeting bubble only while there are none', async () => {
+    const panel = await startCore({ agentName: 'Grace' });
+    await ready(panel);
+    await fire('ds-welcome-card', 'ds-start');
+    expect(bubbles()).toEqual([{ sender: 'other', author: 'Grace', text: 'Hi! How can we help you today?' }]);
+    await withMessages(panel, [message('a', 'own', 'Where is my order?'), message('b', 'other', 'Let me look.', { seq: 2 })]);
+    expect(bubbles()).toEqual([
+      { sender: 'own', author: 'You', text: 'Where is my order?' },
+      { sender: 'other', author: 'Grace', text: 'Let me look.' },
+    ]);
+    await withMessages(panel, [message('a', 'own', 'Where is my order?'), message('b', 'other', 'Let me look.', { seq: 2 }), message('c', 'other', 'Found it.', { seq: 3 })]);
+    expect(bubbles().map((b) => b.text)).toEqual(['Where is my order?', 'Let me look.', 'Found it.']);
+    await withMessages(panel, []);
+    expect(bubbles()).toHaveLength(1);
+  });
+
+  it('names the visitor on their own messages when the loader gave a name', async () => {
+    const panel = await startCore();
+    await fromHost(panel, { type: 'chat-session', status: 'ready', name: 'Ada' });
+    await fire('ds-welcome-card', 'ds-start');
+    await withMessages(panel, [message('a', 'own', 'Hi')]);
+    expect(bubbles()[0]).toMatchObject({ sender: 'own', author: 'Ada' });
+  });
+
+  it('says so under an own message that was not sent', async () => {
+    const panel = await startCore();
+    await ready(panel);
+    await fire('ds-welcome-card', 'ds-start');
+    await withMessages(panel, [message('a', 'own', 'Hello', { seq: 0, failed: true })]);
+    expect(bubbles()).toEqual([
+      { sender: 'own', author: 'You', text: 'Hello' },
+      { sender: 'system', author: '', text: 'This message was not sent' },
+    ]);
+  });
+
+  it('sends with chat-send, a fresh id each time, and shows nothing until the loader says so', async () => {
+    const panel = await startCore();
+    await ready(panel);
+    await fire('ds-welcome-card', 'ds-start');
+    await fire('ds-chat-composer', 'ds-send', { text: '  Hello  ' });
+    await fire('ds-chat-composer', 'ds-send', { text: '   ' });
+    await fire('ds-chat-composer', 'ds-send', { text: 'Anyone there?' });
+    const sends = sentToLoader(panel) as { text: string; clientMessageId: string }[];
+    expect(sends.map((m) => m.text)).toEqual(['Hello', 'Anyone there?']);
+    expect(sends[0].clientMessageId).toMatch(UUID);
+    expect(sends[1].clientMessageId).toMatch(UUID);
+    expect(sends[0].clientMessageId).not.toBe(sends[1].clientMessageId);
+    expect(postedTo(panel).filter((m) => m?.type === 'visitor-message')).toHaveLength(1);
+    expect(bubbles()).toHaveLength(1); // still only the greeting: the list is the loader's
+    expect($('ds-quick-replies')).toBeNull();
+  });
+
+  it('sends a quick reply, and offers none once the conversation has messages', async () => {
+    const panel = await startCore({ quickReplies: 'Track my order|Talk to a human' });
+    await ready(panel);
+    await fire('ds-welcome-card', 'ds-start');
+    expect($('ds-quick-replies')).not.toBeNull();
+    await fire('ds-quick-replies', 'ds-quick-reply', { value: 'Track my order' });
+    expect(sentToLoader(panel)).toEqual([{ type: 'chat-send', text: 'Track my order', clientMessageId: expect.stringMatching(UUID) }]);
+    expect($('ds-quick-replies')).toBeNull();
+  });
+
+  it('has no attach control, and holds messages to what core takes', async () => {
+    const panel = await startCore(); // no data-max-length: the composer still stops at what core takes
+    await ready(panel);
+    await fire('ds-welcome-card', 'ds-start');
+    expect(composer()!.hasAttribute('attachments')).toBe(false);
+    expect(composer()!.maxLength).toBe(2000);
+  });
+
+  it('keeps the attach control in the MVPDS mode', async () => {
+    const panel = await startPanel();
+    await startChat(panel);
+    expect(composer()!.hasAttribute('attachments')).toBe(true);
+  });
+
+  it('keeps a smaller message limit the snippet set', async () => {
+    const panel = await startCore({ maxLength: '280' });
+    await ready(panel);
+    await fire('ds-welcome-card', 'ds-start');
+    expect(composer()!.maxLength).toBe(280);
+  });
+
+  it('sends the host page’s greeting message once the session is ready', async () => {
+    const panel = await startCore();
+    await fromHost(panel, { type: 'greet-message', text: '  Where is my order?  ' });
+    expect(main().dataset.view).toBe('chat');
+    expect(sentToLoader(panel)).toEqual([]);
+    await ready(panel);
+    await vi.waitFor(() => expect(sentToLoader(panel)).toEqual([{ type: 'chat-send', text: 'Where is my order?', clientMessageId: expect.stringMatching(UUID) }]));
+  });
+
+  it('keeps the greeting message in the composer when the chat is unavailable', async () => {
+    const panel = await startCore();
+    await fromHost(panel, { type: 'chat-session', status: 'unavailable', reason: 'busy' });
+    await fromHost(panel, { type: 'greet-message', text: 'Hello from the greeting' });
+    expect(composer()!.value).toBe('Hello from the greeting');
+    expect(sentToLoader(panel)).toEqual([]);
+  });
+
+  it('shows the closed view when the chat was closed (by the agent), and a new chat starts empty', async () => {
+    const panel = await startCore();
+    await ready(panel);
+    await fire('ds-welcome-card', 'ds-start');
+    await fromHost(panel, { type: 'chat-state', conversation: 'with-agent' });
+    await withMessages(panel, [message('a', 'own', 'Hi'), message('b', 'other', 'Hello', { seq: 2 })]);
+    await fromHost(panel, { type: 'chat-state', conversation: 'closed' });
+    expect(main().dataset.view).toBe('closed');
+
+    await fire('ds-chat-status', 'ds-start-new');
+    expect(main().dataset.view).toBe('welcome');
+    await fire('ds-welcome-card', 'ds-start');
+    // The loader still holds the old list until the next message: the panel does not show it.
+    expect(bubbles()).toEqual([{ sender: 'other', author: 'Support', text: 'Hi! How can we help you today?' }]);
+    await fire('ds-chat-composer', 'ds-send', { text: 'A new question' });
+    await withMessages(panel, [message('n', 'own', 'A new question', { seq: 0, pending: true })]);
+    expect(bubbles()).toEqual([{ sender: 'own', author: 'You', text: 'A new question' }]);
+    expect(sentToLoader(panel)).toHaveLength(1);
+  });
+
+  it('ignores a closed state that arrives while no chat is shown', async () => {
+    const panel = await startCore();
+    await fromHost(panel, { type: 'chat-state', conversation: 'closed' });
+    expect(main().dataset.view).toBe('welcome');
+  });
+
+  it('opens on the conversation when the loader resumed one (a signed-in customer’s), skipping the welcome card', async () => {
+    const panel = await startCore();
+    await fromHost(panel, { type: 'chat-state', conversation: 'queued' });
+    expect(main().dataset.view).toBe('chat');
+    await withMessages(panel, [message('a', 'own', 'Earlier question')]);
+    expect(bubbles()).toEqual([{ sender: 'own', author: 'You', text: 'Earlier question' }]);
+    expect($('ds-quick-replies')).toBeNull();
+  });
+
+  it('ends the chat through the loader after confirming, with no local line, and shows the closed view', async () => {
+    const panel = await startCore();
+    await ready(panel);
+    await fire('ds-welcome-card', 'ds-start');
+    await withMessages(panel, [message('a', 'own', 'Hi')]);
+    await fire('.options', 'click');
+    await fire('ds-menu', 'ds-select', { value: 'end' });
+    expect(postedTo(panel)).not.toContainEqual({ type: 'chat-end' }); // not before the visitor confirms
+    await fire('ds-confirm-dialog', 'ds-confirm');
+    expect(postedTo(panel)).toContainEqual({ type: 'chat-end' });
+    expect(main().dataset.view).toBe('closed');
+    await fire('ds-chat-status', 'ds-start-new');
+    await fire('ds-welcome-card', 'ds-start');
+    expect(bubbles().map((b) => b.text)).toEqual(['Hi! How can we help you today?']);
+  });
+
+  it('downloads the shown messages as the transcript', async () => {
+    const created: Blob[] = [];
+    vi.stubGlobal('URL', Object.assign(class extends URL {}, { createObjectURL: (blob: Blob) => (created.push(blob), 'blob:transcript'), revokeObjectURL: vi.fn() }));
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    const panel = await startCore({ agentName: 'Grace' });
+    await ready(panel);
+    await fire('ds-welcome-card', 'ds-start');
+    await withMessages(panel, [message('a', 'own', 'Hello'), message('b', 'other', 'Hi there', { seq: 2 }), message('c', 'own', 'Oops', { seq: 0, failed: true })]);
+    await fire('.options', 'click');
+    await fire('ds-menu', 'ds-select', { value: 'transcript' });
+    const lines = (await readText(created[0])).split('\n');
+    expect(lines).toHaveLength(4);
+    expect(lines[0]).toMatch(/^\[.+\] You: Hello$/);
+    expect(lines[1]).toMatch(/^\[.+\] Grace: Hi there$/);
+    expect(lines[3]).toBe('— This message was not sent');
+  });
+
+  it('opens the realtime connection with the loader’s token (a Centrifuge client, built here only)', async () => {
+    const { Centrifuge } = (await import('centrifuge')) as unknown as typeof import('./stubs/centrifuge'); // the stub (see vitest.config.ts)
+    Centrifuge.created.length = 0;
+    const panel = await startCore();
+    await ready(panel);
+    const endpoint = 'ws://realtime.platform.localhost/connection/websocket';
+    await fromHost(panel, { type: 'chat-realtime', token: 'rt.token', endpoint, expiresAt: '2026-12-16T10:05:00Z' });
+    await vi.waitFor(() => expect(Centrifuge.created).toHaveLength(1));
+    expect(Centrifuge.created[0]).toMatchObject({ endpoint, options: { token: 'rt.token' }, client: { connected: true } });
+    // A second token that nobody asked for does not open a second connection.
+    await fromHost(panel, { type: 'chat-realtime', token: 'rt.token.2', endpoint, expiresAt: '2026-12-16T10:10:00Z' });
+    expect(Centrifuge.created).toHaveLength(1);
+  });
+
+  it('does not open a connection for a realtime message when it is not in core mode', async () => {
+    const { Centrifuge } = (await import('centrifuge')) as unknown as typeof import('./stubs/centrifuge'); // the stub (see vitest.config.ts)
+    Centrifuge.created.length = 0;
+    const panel = await startPanel();
+    await fromHost(panel, { type: 'chat-realtime', token: 'rt.token', endpoint: 'ws://realtime.platform.localhost/x', expiresAt: '2026-12-16T10:05:00Z' });
+    await flush();
+    expect(Centrifuge.created).toHaveLength(0);
+  });
+
+  it('still asks the host to close from the header and Escape', async () => {
+    const panel = await startCore();
+    await ready(panel);
+    await fire('ds-welcome-card', 'ds-close');
+    escape();
+    expect(postedTo(panel).filter((m) => m?.type === 'close')).toHaveLength(2);
+  });
+});

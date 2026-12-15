@@ -93,3 +93,13 @@ describe('settings round trip', () => {
     expect(config.greeting?.text).toBe('Hi there');
   });
 });
+
+describe('effectiveDataset and core mode', () => {
+  it('keeps data-widget-key and data-api from the snippet: the saved settings never set them', () => {
+    const dataset = snippet({ system: 'acme', widgetKey: 'k.abc', api: 'https://api.example' });
+    const fetched = { 'data-brand': 'Saved', 'data-widget-key': 'other.key', 'data-api': 'https://evil.example' };
+    const effective = effectiveDataset(dataset, fetched);
+    expect(effective).toMatchObject({ widgetKey: 'k.abc', api: 'https://api.example', brand: 'Saved' });
+    expect(readEmbedConfigLeniently(effective as DOMStringMap).config.core).toEqual({ widgetKey: 'k.abc', api: 'https://api.example' });
+  });
+});

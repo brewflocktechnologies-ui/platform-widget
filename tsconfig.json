@@ -1,10 +1,10 @@
 {
-  "extends": "../../tsconfig.base.json",
+  "extends": "./tsconfig.base.json",
   "compilerOptions": {
     // Lit's standard (TC39) decorators on `accessor` fields. Never `experimentalDecorators`.
     "experimentalDecorators": false,
     "useDefineForClassFields": true,
     "types": ["node"]
   },
-  "include": ["src", "test", "*.config.ts"]
+  "include": ["src", "test", "e2e", "*.config.ts"]
 }
