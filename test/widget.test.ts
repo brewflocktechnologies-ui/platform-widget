@@ -575,3 +575,162 @@ describe('hint and greeting', () => {
     expect(image?.getAttribute('alt')).toBe('');
   });
 });
+
+describe('core mode (the chat backend, called from the host page)', () => {
+  const API = 'http://api.platform.localhost';
+  const CORE_ATTRIBUTES = () => ({ widgetKey: 'acme.key', api: API });
+  const ID = '3f2b8c1e-5a4d-4e9b-9c11-0a1b2c3d4e5f';
+  let calls: { method: string; path: string; init: RequestInit; body: unknown }[];
+  let stored: { clientMessageId: string; body: string } | undefined;
+
+  const reply = (path: string, method: string): Response => {
+    if (path === '/bootstrap') return Response.json({ sessionToken: 'tok-1', expiresAt: new Date(Date.now() + 3_600_000).toISOString(), contactId: 'c-1', authenticated: false }, { status: 201 });
+    if (path === '/session/revoke') return new Response(null, { status: 204 });
+    if (path === '/realtime/token') return Response.json({ token: 'rt.token', expiresAt: '2026-12-16T10:05:00Z', channels: [], endpoint: 'ws://realtime.platform.localhost/connection/websocket' });
+    const conversation = { id: 'conv-1', lifecycle: path.endsWith('/close') ? 'CLOSED' : 'OPEN', handlingState: 'QUEUED', lastMessageSeq: stored ? 1 : 0 };
+    if (path === '/conversations' && method === 'GET') return Response.json({ items: [] });
+    if (path === '/conversations') return Response.json(conversation, { status: 201 });
+    if (path.includes('/messages')) {
+      const items = stored ? [{ id: 'm-1', seq: 1, senderType: 'CUSTOMER', clientMessageId: stored.clientMessageId, body: stored.body, createdAt: new Date().toISOString() }] : [];
+      return Response.json({ items, lastMessageSeq: items.length, hasMore: false });
+    }
+    return Response.json(conversation);
+  };
+
+  beforeEach(() => {
+    calls = [];
+    stored = undefined;
+    fetchMock.mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (!url.startsWith(API)) return new Response('', { status: 404 });
+      const path = url.slice(`${API}/api/v1/chat/widget`.length).split('?')[0];
+      const method = String(init?.method ?? 'GET');
+      const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+      calls.push({ method, path, init: init ?? {}, body });
+      if (method === 'POST' && path === '/conversations') stored = { clientMessageId: body.clientMessageId, body: body.body };
+      return reply(path, method);
+    });
+  });
+
+  const apiCalls = () => calls.map((c) => `${c.method} ${c.path}`);
+
+  it('makes no call on page load, and tells the panel it is in core mode', async () => {
+    const widget = await mount(options(CORE_ATTRIBUTES()));
+    await settle(widget);
+    expect(calls).toEqual([]);
+    await toggleLauncher(widget, true);
+    expect(new URL(frameOf(widget)!.getAttribute('src')!).searchParams.get('core')).toBe('1');
+    const plain = await (async () => {
+      widget.remove();
+      return mount(options());
+    })();
+    await toggleLauncher(plain, true);
+    expect(new URL(frameOf(plain)!.getAttribute('src')!).searchParams.has('core')).toBe(false);
+  });
+
+  it('starts the session when the panel is first opened, from the host page with no credentials and no Origin of its own', async () => {
+    const widget = await mount(options(CORE_ATTRIBUTES()));
+    await toggleLauncher(widget, true);
+    await vi.waitFor(() => expect(apiCalls()).toContain('POST /bootstrap'));
+    const [bootstrap] = calls;
+    expect(bootstrap.body).toEqual({ widgetKey: 'acme.key' });
+    expect(bootstrap.init).toMatchObject({ credentials: 'omit', method: 'POST' });
+    expect(Object.keys(bootstrap.init.headers as object).map((h) => h.toLowerCase())).not.toContain('origin');
+    expect(apiCalls().filter((c) => c === 'POST /bootstrap')).toHaveLength(1);
+    await toggleLauncher(widget, false);
+    await toggleLauncher(widget, true);
+    expect(apiCalls().filter((c) => c === 'POST /bootstrap')).toHaveLength(1);
+  });
+
+  it('sends the host’s token to the API as the Keycloak bearer, and never to the panel', async () => {
+    const getToken = vi.fn<GetToken>(async () => 'kc.jwt.token');
+    const widget = await mount(options(CORE_ATTRIBUTES(), getToken));
+    const { panel, posted } = await openPanel(widget);
+    await vi.waitFor(() => expect(calls[0]?.init.headers).toMatchObject({ Authorization: 'Bearer kc.jwt.token' }));
+    getToken.mockClear();
+    await fromPanel(widget, panel, { type: 'token-request' });
+    await fromPanel(widget, panel, { type: 'auth-refresh' });
+    expect(getToken).not.toHaveBeenCalled();
+    expect(postedMessages(posted).map((m) => m?.type)).not.toContain('auth');
+    expect(JSON.stringify(posted.mock.calls)).not.toContain('kc.jwt.token');
+  });
+
+  it('gives the panel the session state once it is ready', async () => {
+    const widget = await mount(options(CORE_ATTRIBUTES()));
+    const { panel, posted } = await openPanel(widget);
+    await vi.waitFor(() => expect(apiCalls()).toContain('GET /conversations'));
+    await fromPanel(widget, panel, { type: 'ready' });
+    const types = postedMessages(posted).map((m) => m?.type);
+    expect(types).toEqual(expect.arrayContaining(['chat-session', 'chat-state', 'chat-messages']));
+    expect(postedMessages(posted)).toContainEqual({ type: 'chat-session', status: 'ready' });
+  });
+
+  it('sends what the panel asks to send, opens the conversation with it and shows it back', async () => {
+    const widget = await mount(options(CORE_ATTRIBUTES()));
+    const { panel, posted } = await openPanel(widget);
+    await fromPanel(widget, panel, { type: 'ready' });
+    await vi.waitFor(() => expect(postedMessages(posted)).toContainEqual({ type: 'chat-session', status: 'ready' }));
+    await fromPanel(widget, panel, { type: 'chat-send', text: 'Where is my order?', clientMessageId: ID });
+    await vi.waitFor(() => expect(apiCalls()).toContain('POST /conversations'));
+    expect(calls.find((c) => c.path === '/conversations' && c.method === 'POST')!.body).toEqual({ clientMessageId: ID, body: 'Where is my order?' });
+    expect(calls.find((c) => c.path === '/conversations' && c.method === 'POST')!.init.headers).toMatchObject({ 'X-Chat-Session': 'tok-1' });
+    await vi.waitFor(() => {
+      const last = postedMessages(posted).filter((m) => m?.type === 'chat-messages').at(-1);
+      expect(last).toMatchObject({ messages: [{ id: expect.any(String), sender: 'own', text: 'Where is my order?' }] });
+      expect((last as { messages: { pending?: boolean }[] }).messages[0].pending).toBeUndefined();
+    });
+    expect(postedMessages(posted)).toContainEqual({ type: 'chat-state', conversation: 'queued' });
+  });
+
+  it('closes the conversation when the panel ends the chat, and reads on request', async () => {
+    const widget = await mount(options(CORE_ATTRIBUTES()));
+    const { panel, posted } = await openPanel(widget);
+    await fromPanel(widget, panel, { type: 'ready' });
+    await vi.waitFor(() => expect(postedMessages(posted)).toContainEqual({ type: 'chat-session', status: 'ready' }));
+    await fromPanel(widget, panel, { type: 'chat-send', text: 'Hi', clientMessageId: ID });
+    await vi.waitFor(() => expect(postedMessages(posted)).toContainEqual({ type: 'chat-state', conversation: 'queued' }));
+    const before = apiCalls().filter((c) => c === 'GET /conversations/conv-1').length;
+    await fromPanel(widget, panel, { type: 'chat-refresh' });
+    await vi.waitFor(() => expect(apiCalls().filter((c) => c === 'GET /conversations/conv-1').length).toBeGreaterThan(before));
+    await fromPanel(widget, panel, { type: 'chat-realtime-request' });
+    await vi.waitFor(() => expect(apiCalls()).toContain('POST /realtime/token'));
+    await fromPanel(widget, panel, { type: 'chat-end' });
+    await vi.waitFor(() => expect(apiCalls()).toContain('POST /conversations/conv-1/close'));
+    await vi.waitFor(() => expect(postedMessages(posted)).toContainEqual({ type: 'chat-state', conversation: 'closed' }));
+  });
+
+  it('hears the realtime client: live slows the reads down', async () => {
+    const widget = await mount(options(CORE_ATTRIBUTES()));
+    const { panel, posted } = await openPanel(widget);
+    await fromPanel(widget, panel, { type: 'ready' });
+    await fromPanel(widget, panel, { type: 'chat-live', live: true });
+    await fromPanel(widget, panel, { type: 'chat-live', live: false });
+    expect(postedMessages(posted)).not.toContainEqual(expect.objectContaining({ type: 'chat-live' }));
+  });
+
+  it('stops everything and revokes the session when the widget is removed from the page', async () => {
+    const widget = await mount(options(CORE_ATTRIBUTES()));
+    const { panel, posted } = await openPanel(widget);
+    await fromPanel(widget, panel, { type: 'ready' });
+    await vi.waitFor(() => expect(postedMessages(posted)).toContainEqual({ type: 'chat-session', status: 'ready' }));
+    widget.remove();
+    await vi.waitFor(() => expect(apiCalls()).toContain('POST /session/revoke'));
+    const settled = calls.length;
+    posted.mockClear();
+    await fromPanel(widget, panel, { type: 'chat-send', text: 'Too late', clientMessageId: ID });
+    await new Promise((done) => setTimeout(done, 20));
+    expect(calls).toHaveLength(settled);
+    expect(posted).not.toHaveBeenCalled();
+  });
+
+  it('does nothing for chat messages without core mode (the MVPDS mode is unchanged)', async () => {
+    const widget = await mount(options());
+    const { panel, posted } = await openPanel(widget);
+    await fromPanel(widget, panel, { type: 'ready' });
+    for (const message of [{ type: 'chat-send', text: 'Hi', clientMessageId: ID }, { type: 'chat-end' }, { type: 'chat-refresh' }, { type: 'chat-realtime-request' }, { type: 'chat-live', live: true }] as PanelMessage[]) {
+      await fromPanel(widget, panel, message);
+    }
+    expect(calls).toEqual([]);
+    expect(postedMessages(posted).map((m) => m?.type)).not.toContain('chat-session');
+  });
+});

@@ -19,7 +19,7 @@ import {
   type ColorMode,
   type ColorModePreference,
 } from '@ds/tokens';
-import { assertValidOrigin, isSecureOrLocal } from './origin';
+import { assertValidOrigin, isApiOrigin, isSecureOrLocal } from './origin';
 
 export type Direction = 'ltr' | 'rtl';
 
@@ -45,6 +45,16 @@ export interface EmbedConfig {
   greeting?: EmbedGreeting;
   /** The chat window (the panel): `data-brand`, `data-welcome-*`, … (see `EmbedChat`). */
   chat: EmbedChat;
+  /** The chat backend (`data-widget-key` and `data-api`); absent: the MVPDS mode (a host-signed JWT, a local conversation). */
+  core?: EmbedCore;
+}
+
+/** Core mode: the customer chat API of platform-core. The host page's widget makes the calls (its origin is what core checks). */
+export interface EmbedCore {
+  /** The widget site's public key (`data-widget-key`). */
+  widgetKey: string;
+  /** The API's origin (`data-api`), e.g. `https://api.example`. */
+  api: string;
 }
 
 /**
@@ -484,6 +494,8 @@ export const listItems = (list: string): string[] => (list ? list.split('|') : [
 
 /** What the panel gets in its URL. */
 export interface PanelParams {
+  /** Core mode: the conversation comes from the loader (`core=1`). */
+  core?: boolean;
   system: string;
   version: string;
   mode: ColorMode;
@@ -510,6 +522,22 @@ function readChoice<T extends string>(dataset: DOMStringMap, key: string, attrib
   if (value === undefined || value === '') return values[0]!;
   if (!(values as readonly string[]).includes(value)) throw new Error(`[ds-chat] invalid ${attribute} "${value}" (${values.join(', ')})`);
   return value as T;
+}
+
+/** A widget key: what core issues (`<tenant>.<random>`), at most 100 characters of a URL-safe alphabet. */
+const WIDGET_KEY = /^[A-Za-z0-9._~-]{1,100}$/;
+
+/**
+ * `data-widget-key` with `data-api`: core mode. Both absent: no core. A key without a valid API origin, or an API
+ * origin without a key, is an error (the loader's lenient read drops both and warns).
+ */
+export function readCore(dataset: DOMStringMap): EmbedCore | undefined {
+  const widgetKey = dataset.widgetKey?.trim() ?? '';
+  const api = dataset.api?.trim() ?? '';
+  if (!widgetKey && !api) return undefined;
+  if (!WIDGET_KEY.test(widgetKey)) throw new Error('[ds-chat] invalid data-widget-key (1 to 100 letters, digits, "." "_" "~" "-"; required with data-api)');
+  if (!isApiOrigin(api)) throw new Error(`[ds-chat] invalid data-api "${api}" (an https origin, http only for localhost; required with data-widget-key)`);
+  return { widgetKey, api };
 }
 
 /** An opaque `#rrggbb` colour, lower-cased; absent or empty: empty. */
@@ -777,7 +805,8 @@ export function readEmbedConfig(dataset: DOMStringMap): EmbedConfig {
   assertValidSystemId(system);
   const mode = (dataset.mode || 'system') as ColorModePreference;
   if (!colorModePreferences.includes(mode)) throw new Error(`[ds-chat] invalid data-mode "${mode}"`);
-  return { system, mode, dir: readDirection(dataset.dir), ...readWidget(dataset) };
+  const core = readCore(dataset);
+  return { system, mode, dir: readDirection(dataset.dir), ...readWidget(dataset), ...(core ? { core } : {}) };
 }
 
 /**
@@ -856,9 +885,16 @@ export function readEmbedConfigLeniently(dataset: DOMStringMap): { config: Embed
   } catch (error) {
     dropped.push({ attribute: 'data-dir', reason: reasonOf(error) });
   }
-  const { system: _system, mode: _mode, dir: _dir, ...settings } = dataset;
+  let core: EmbedCore | undefined;
+  try {
+    core = readCore(dataset);
+  } catch (error) {
+    // Neither is used: a key without its API (or the reverse) cannot reach the backend.
+    dropped.push({ attribute: dataset.widgetKey ? 'data-widget-key' : 'data-api', reason: reasonOf(error) });
+  }
+  const { system: _system, mode: _mode, dir: _dir, widgetKey: _widgetKey, api: _api, ...settings } = dataset;
   const widget = readWidgetLeniently(settings);
-  return { config: { system, mode, dir, ...widget.widget }, dropped: [...dropped, ...widget.dropped] };
+  return { config: { system, mode, dir, ...widget.widget, ...(core ? { core } : {}) }, dropped: [...dropped, ...widget.dropped] };
 }
 
 /** `agentName` → `data-agent-name`. */
@@ -978,7 +1014,7 @@ export function readWidgetSettingsResponse(body: unknown): Record<string, string
 }
 
 /** The snippet's own attributes: they say which system and how the widget is shown, not how it looks. */
-const SNIPPET_KEYS = ['system', 'mode', 'dir'] as const;
+const SNIPPET_KEYS = ['system', 'mode', 'dir', 'widgetKey', 'api'] as const;
 
 /**
  * The dataset the loader reads its config from. Without fetched settings it is the snippet's own (the attributes are the
@@ -1009,6 +1045,7 @@ export function panelUrl(base: URL, params: PanelParams): URL {
   url.searchParams.set('mode', params.mode);
   if (params.dir) url.searchParams.set('dir', params.dir);
   url.searchParams.set('origin', params.origin);
+  if (params.core) url.searchParams.set('core', '1');
   for (const [key, value] of chatChanges(params.chat)) url.searchParams.set(key, value);
   return url;
 }
@@ -1053,7 +1090,8 @@ export function readPanelParams(context: PanelContext): PanelParams {
   assertValidOrigin(origin);
   const parent = parentOrigin(context);
   if (parent !== undefined && parent !== origin) throw new Error(`[ds-chat] parent origin ${parent} is not ${origin}`);
-  return { system, version, mode, dir: readDirection(query.get('dir')), origin, chat: readChat(Object.fromEntries(query)) };
+  const core = query.get('core') === '1';
+  return { system, version, mode, dir: readDirection(query.get('dir')), origin, ...(core ? { core } : {}), chat: readChat(Object.fromEntries(query)) };
 }
 
 /**

@@ -43,4 +43,16 @@ describe('embed static serving', () => {
       "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: https:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'",
     );
   });
+
+  it('adds the given connect sources (the realtime WebSocket) after \'self\', and nothing else changes', () => {
+    const csp = panelCsp("'none'", ['wss://realtime.example', 'ws://realtime.platform.localhost']);
+    expect(csp).toContain("connect-src 'self' wss://realtime.example ws://realtime.platform.localhost; frame-ancestors 'none'");
+    expect(csp.replace(/connect-src [^;]*/, "connect-src 'self'")).toBe(panelCsp("'none'"));
+    expect(panelCsp("'none'", [])).toBe(panelCsp("'none'"));
+  });
+
+  it.each(['*', "'unsafe-inline'", 'ws://realtime.example', 'http://api.example', 'wss://realtime.example/path', 'https://a.example; script-src *', 'data:', ''])(
+    'refuses the connect source %j',
+    (source) => expect(() => panelCsp("'none'", [source])).toThrow(/invalid connect source/),
+  );
 });

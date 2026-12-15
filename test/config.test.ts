@@ -709,3 +709,53 @@ describe('custom welcome colours not in use', () => {
     expect(() => readWidget({ ...bad, welcomeColors: 'custom' })).toThrow(/data-welcome-top/);
   });
 });
+
+describe('core mode attributes (data-widget-key, data-api)', () => {
+  const core = { system: 'acme', widgetKey: 'acme-shop.abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLM_-0', api: 'http://api.platform.localhost' };
+
+  it('is off without either attribute', () => {
+    expect(readEmbedConfig({ system: 'acme' }).core).toBeUndefined();
+    expect('core' in readEmbedConfig({ system: 'acme' })).toBe(false);
+  });
+
+  it('reads the key and the API origin', () => {
+    expect(readEmbedConfig(core).core).toEqual({ widgetKey: core.widgetKey, api: core.api });
+    expect(readEmbedConfig({ ...core, api: ' https://api.example ' }).core?.api).toBe('https://api.example');
+  });
+
+  it.each([
+    ['a key without an API origin', { widgetKey: 'k.abc' }, /data-api/],
+    ['an API origin without a key', { api: 'https://api.example' }, /data-widget-key/],
+    ['a key with a space', { widgetKey: 'k abc', api: 'https://api.example' }, /data-widget-key/],
+    ['a key that is too long', { widgetKey: 'k'.repeat(101), api: 'https://api.example' }, /data-widget-key/],
+    ['a plain http API', { widgetKey: 'k.abc', api: 'http://api.example' }, /data-api/],
+    ['an API with a path', { widgetKey: 'k.abc', api: 'https://api.example/v1' }, /data-api/],
+    ['a wildcard API', { widgetKey: 'k.abc', api: 'https://*.example' }, /data-api/],
+    ['a WebSocket as the API', { widgetKey: 'k.abc', api: 'wss://api.example' }, /data-api/],
+  ])('refuses %s', (_case, attributes, message) => {
+    expect(() => readEmbedConfig({ system: 'acme', ...attributes })).toThrow(message);
+  });
+
+  it('the lenient read drops both and says why, leaving the rest of the config alone', () => {
+    const { config, dropped } = readEmbedConfigLeniently({ system: 'acme', brand: 'Acme', widgetKey: 'k.abc', api: 'http://api.example' });
+    expect(config.core).toBeUndefined();
+    expect(config.chat.brand).toBe('Acme');
+    expect(dropped).toHaveLength(1);
+    expect(dropped[0]).toMatchObject({ attribute: 'data-widget-key' });
+    expect(readEmbedConfigLeniently({ system: 'acme', api: 'https://api.example' }).dropped[0]).toMatchObject({ attribute: 'data-api' });
+    expect(readEmbedConfigLeniently(core)).toMatchObject({ config: { core: { api: core.api } }, dropped: [] });
+  });
+
+  it('puts core=1 in the panel URL, and reads it back, only when set', () => {
+    const base = new URL('https://cdn.example/');
+    const params = { system: 'acme', version: '1.2.3', mode: 'light' as const, origin: 'https://shop.example', chat: CHAT_DEFAULTS };
+    expect(panelUrl(base, params).searchParams.has('core')).toBe(false);
+    expect(panelUrl(base, { ...params, core: false }).searchParams.has('core')).toBe(false);
+    const url = panelUrl(base, { ...params, core: true });
+    expect(url.searchParams.get('core')).toBe('1');
+    const context = { search: url.search, ancestorOrigins: list('https://shop.example') };
+    expect(readPanelParams(context).core).toBe(true);
+    expect('core' in readPanelParams({ ...context, search: panelUrl(base, params).search })).toBe(false);
+    expect(readPanelParams({ ...context, search: `${panelUrl(base, params).search}&core=yes` }).core).toBeUndefined();
+  });
+});

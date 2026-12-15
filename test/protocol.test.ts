@@ -1,5 +1,20 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { envelope, GREET_MESSAGE_MAX_LENGTH, isAuthToken, listen, parseLoaderMessage, parsePanelMessage, PROTOCOL, PROTOCOL_VERSION } from '../src/protocol';
+import {
+  CHAT_MESSAGES_MAX,
+  CHAT_SEND_MAX_LENGTH,
+  chatConversationStates,
+  chatUnavailableReasons,
+  envelope,
+  GREET_MESSAGE_MAX_LENGTH,
+  isAuthToken,
+  listen,
+  parseLoaderMessage,
+  parsePanelMessage,
+  PROTOCOL,
+  PROTOCOL_VERSION,
+  type LoaderMessage,
+  type PanelMessage,
+} from '../src/protocol';
 
 describe('protocol schema', () => {
   it('round-trips every message type', () => {
@@ -119,5 +134,97 @@ describe('listen', () => {
     listen({ origin: 'https://cdn.example', source: () => frame }, parsePanelMessage, onMessage)();
     dispatch({ data: envelope({ type: 'ready' }), origin: 'https://cdn.example', source: frame as MessageEventSource });
     expect(onMessage).not.toHaveBeenCalled();
+  });
+});
+
+describe('core mode messages', () => {
+  const UUID = '3f2b8c1e-5a4d-4e9b-9c11-0a1b2c3d4e5f';
+  const own = { id: UUID, seq: 0, sender: 'own', text: 'Hi', at: 1_700_000_000_000, pending: true };
+  const agent = { id: 'm-2', seq: 2, sender: 'other', text: 'Hello!', at: 1_700_000_001_000 };
+  const bad = (type: string, fields: Record<string, unknown>) => ({ protocol: PROTOCOL, version: 1, type, ...fields });
+
+  it('round-trips the loader messages', () => {
+    for (const message of [
+      { type: 'chat-session', status: 'connecting' },
+      { type: 'chat-session', status: 'ready' },
+      { type: 'chat-session', status: 'ready', name: 'Ada' },
+      { type: 'chat-session', status: 'unavailable', reason: 'origin' },
+      { type: 'chat-state', conversation: 'with-agent' },
+      { type: 'chat-messages', messages: [] },
+      { type: 'chat-messages', messages: [agent, own, { ...own, pending: undefined, failed: true }].map((m) => JSON.parse(JSON.stringify(m))) },
+      { type: 'chat-realtime', token: 'a.b.c', endpoint: 'wss://realtime.example/connection/websocket', expiresAt: '2026-12-16T10:05:00Z' },
+    ] as LoaderMessage[]) {
+      expect(parseLoaderMessage(envelope(message))).toEqual(message);
+    }
+    for (const reason of chatUnavailableReasons) expect(parseLoaderMessage(envelope({ type: 'chat-session', status: 'unavailable', reason }))).toBeDefined();
+    for (const conversation of chatConversationStates) expect(parseLoaderMessage(envelope({ type: 'chat-state', conversation }))).toBeDefined();
+  });
+
+  it('round-trips the panel messages', () => {
+    for (const message of [
+      { type: 'chat-send', text: 'Where is my order?', clientMessageId: UUID },
+      { type: 'chat-end' },
+      { type: 'chat-refresh' },
+      { type: 'chat-realtime-request' },
+      { type: 'chat-live', live: true },
+      { type: 'chat-live', live: false },
+    ] as PanelMessage[]) {
+      expect(parsePanelMessage(envelope(message))).toEqual(message);
+    }
+  });
+
+  it.each([
+    ['an unknown status', bad('chat-session', { status: 'offline' })],
+    ['a status without its field', bad('chat-session', {})],
+    ['an unknown reason', bad('chat-session', { status: 'unavailable', reason: 'bored' })],
+    ['an undefined reason', bad('chat-session', { status: 'unavailable', reason: undefined })],
+    ['an empty name', bad('chat-session', { status: 'ready', name: '' })],
+    ['a too long name', bad('chat-session', { status: 'ready', name: 'x'.repeat(81) })],
+    ['an extra session field', bad('chat-session', { status: 'ready', html: '<b>' })],
+    ['an unknown conversation state', bad('chat-state', { conversation: 'archived' })],
+    ['messages that are not a list', bad('chat-messages', { messages: { length: 0 } })],
+    ['too many messages', bad('chat-messages', { messages: Array.from({ length: CHAT_MESSAGES_MAX + 1 }, () => agent) })],
+    ['a message without text', bad('chat-messages', { messages: [{ id: 'a', seq: 1, sender: 'other', at: 1 }] })],
+    ['a message with an unknown sender', bad('chat-messages', { messages: [{ ...agent, sender: 'bot' }] })],
+    ['a message with a negative seq', bad('chat-messages', { messages: [{ ...agent, seq: -1 }] })],
+    ['a message with a fractional seq', bad('chat-messages', { messages: [{ ...agent, seq: 1.5 }] })],
+    ['a message with an extra field', bad('chat-messages', { messages: [{ ...agent, html: '<b>' }] })],
+    ['a message with a non-boolean flag', bad('chat-messages', { messages: [{ ...agent, failed: 'yes' }] })],
+    ['a message with a too long id', bad('chat-messages', { messages: [{ ...agent, id: 'x'.repeat(65) }] })],
+    ['a message item that is not an object', bad('chat-messages', { messages: ['hi'] })],
+    ['an over-long received message', bad('chat-messages', { messages: [{ ...agent, text: 'x'.repeat(8193) }] })],
+    ['a realtime token with whitespace', bad('chat-realtime', { token: 'a b', endpoint: 'wss://realtime.example', expiresAt: '2026-12-16T10:05:00Z' })],
+    ['a realtime endpoint that is not a WebSocket', bad('chat-realtime', { token: 'a.b.c', endpoint: 'https://realtime.example', expiresAt: '2026-12-16T10:05:00Z' })],
+    ['a plain ws endpoint on a public host', bad('chat-realtime', { token: 'a.b.c', endpoint: 'ws://realtime.example', expiresAt: '2026-12-16T10:05:00Z' })],
+    ['a realtime expiry that is not a date', bad('chat-realtime', { token: 'a.b.c', endpoint: 'wss://realtime.example', expiresAt: 'soon' })],
+    ['a panel-only type', bad('chat-send', { text: 'Hi', clientMessageId: UUID })],
+  ])('the panel rejects %s', (_case, data) => {
+    expect(parseLoaderMessage(data)).toBeUndefined();
+  });
+
+  it.each([
+    ['a blank text', bad('chat-send', { text: '  ', clientMessageId: UUID })],
+    ['a too long text', bad('chat-send', { text: 'x'.repeat(CHAT_SEND_MAX_LENGTH + 1), clientMessageId: UUID })],
+    ['a missing id', bad('chat-send', { text: 'Hi' })],
+    ['an id that is not a uuid', bad('chat-send', { text: 'Hi', clientMessageId: 'abc' })],
+    ['a non-string text', bad('chat-send', { text: 42, clientMessageId: UUID })],
+    ['an extra field', bad('chat-send', { text: 'Hi', clientMessageId: UUID, conversationId: UUID })],
+    ['an end with a field', bad('chat-end', { force: true })],
+    ['a live flag that is not a boolean', bad('chat-live', { live: 'true' })],
+    ['a live flag missing', bad('chat-live', {})],
+    ['a loader-only type', bad('chat-state', { conversation: 'none' })],
+  ])('the loader rejects %s', (_case, data) => {
+    expect(parsePanelMessage(data)).toBeUndefined();
+  });
+
+  it('accepts the longest send, and ignores properties from the prototype', () => {
+    expect(parsePanelMessage(envelope({ type: 'chat-send', text: 'x'.repeat(CHAT_SEND_MAX_LENGTH), clientMessageId: UUID }))).toBeDefined();
+    const inherited = Object.assign(Object.create({ clientMessageId: UUID }), { protocol: PROTOCOL, version: 1, type: 'chat-send', text: 'Hi' });
+    expect(parsePanelMessage(inherited)).toBeUndefined();
+  });
+
+  it('keeps the existing messages strict: no optional fields appeared for them', () => {
+    expect(parseLoaderMessage({ protocol: PROTOCOL, version: 1, type: 'mode', mode: 'dark', extra: 1 })).toBeUndefined();
+    expect(parseLoaderMessage({ protocol: PROTOCOL, version: 1, type: 'mode' })).toBeUndefined();
   });
 });

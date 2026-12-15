@@ -28,9 +28,13 @@
  * backend's features (typing indicator, delivery ticks, calls, pre- and
  * post-chat forms) are read but wait for the backend.
  *
- * The conversation is local until the chat backend lands; the composer is
- * enabled only while the session is authenticated (`./session`). Signed out,
- * the panel says "Sign-in required".
+ * Two modes. Without the backend (`params.core` unset) the conversation is local and
+ * the composer is enabled only while the host-signed session is authenticated
+ * (`./session`); signed out, the panel says "Sign-in required". In core mode (`core=1`
+ * in the URL) the loader on the host page owns the conversation and makes every call
+ * to the chat backend: the panel shows what `chat-session`, `chat-state` and `chat-messages`
+ * say, sends with `chat-send` (a fresh `clientMessageId` each) and `chat-end`, and keeps
+ * the realtime connection (`./live`). No attachments in core mode.
  */
 import '@ds/lit/define';
 import { isIconName, type CropDetail, type DsChatComposer, type DsChatStatus, type DsWelcomeCard, type ExpandDetail, type IconName, type MessageSender } from '@ds/lit';
@@ -52,12 +56,14 @@ import {
   type PanelParams,
 } from '../config';
 import { loadSystemFonts } from '../fonts';
-import { envelope, listen, parseLoaderMessage, type LoaderMessage, type PanelMessage } from '../protocol';
+import { CHAT_SEND_MAX_LENGTH, envelope, listen, parseLoaderMessage, type ChatConversationState, type ChatMessageView, type LoaderMessage, type PanelMessage } from '../protocol';
+import { authOf, CORE_CONNECTING, type CoreAuth } from './core-session';
+import { createLive, type Live } from './live';
 import { PanelSession, type AuthState } from './session';
 import './panel.css';
 
 interface ChatMessage {
-  id: number;
+  id: number | string;
   sender: MessageSender;
   author: string;
   text: string;
@@ -90,7 +96,9 @@ function iconOr(name: string, attribute: string, fallback: IconName | ''): IconN
   return fallback;
 }
 
-const time = () => new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+const time = (at = Date.now()) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+/** Shown after an own message the loader gave up sending. */
+const NOT_SENT = 'This message was not sent';
 
 function post(params: PanelParams, message: PanelMessage): void {
   window.parent.postMessage(envelope(message), params.origin);
@@ -159,19 +167,47 @@ function start(params: PanelParams): void {
   /** The first message the visitor typed in the greeting on the host page, until `deliverGreet` hands it on. */
   let pendingGreet = '';
 
-  const session = new PanelSession({
-    endpoint: sessionUrl(cdnBase(location.href)),
-    origin: params.origin,
-    system: params.system,
-    requestToken: (refresh) => post(params, { type: refresh ? 'auth-refresh' : 'token-request' }),
-    onChange: (auth) => {
-      update();
-      if (pendingGreet) deliverGreet();
-      if (auth.status === 'authenticated' && composerFocusPending && document.hasFocus()) void moveFocusIn();
-    },
-  });
-  const signedIn = () => session.state.status === 'authenticated';
-  const visitorName = () => (session.state.status === 'authenticated' ? session.state.session.name : undefined);
+  /** Core mode: the conversation is the loader's; this is what it last said. */
+  const core = Boolean(params.core);
+  let coreAuth: CoreAuth = CORE_CONNECTING;
+  const coreChat = { messages: [] as ChatMessageView[], conversation: 'none' as ChatConversationState, hidden: new Set<string>() };
+  let live: Live | undefined;
+  let sentOnce = false;
+
+  const onAuthChange = () => {
+    update();
+    if (pendingGreet) deliverGreet();
+    if (authStatus() === 'authenticated' && composerFocusPending && document.hasFocus()) void moveFocusIn();
+  };
+  const session = core
+    ? undefined
+    : new PanelSession({
+        endpoint: sessionUrl(cdnBase(location.href)),
+        origin: params.origin,
+        system: params.system,
+        requestToken: (refresh) => post(params, { type: refresh ? 'auth-refresh' : 'token-request' }),
+        onChange: onAuthChange,
+      });
+  const authStatus = (): AuthState['status'] => (core ? coreAuth.status : session!.state.status);
+  const statusText = () => (core ? coreAuth.text : STATUS_TEXT[authStatus()]);
+  const signedIn = () => authStatus() === 'authenticated';
+  const visitorName = () => {
+    if (core) return coreAuth.name;
+    return session!.state.status === 'authenticated' ? session!.state.session.name : undefined;
+  };
+  const greeting = (): ChatMessage => ({ id: 'greeting', sender: 'other', author: chat.agentName, text: GREETING, time: time() });
+  /** Core mode: the loader's messages, except those of a chat the visitor left (started a new one after). */
+  const coreVisible = () => coreChat.messages.filter((m) => !coreChat.hidden.has(m.id));
+  /** What the conversation shows: the local one, or the loader's (a greeting bubble while there is none). */
+  const messagesShown = (): ChatMessage[] => {
+    if (!core) return state.messages;
+    const shown = coreVisible().flatMap((m): ChatMessage[] => {
+      const sender: MessageSender = m.sender;
+      const bubble = { id: m.id, sender, author: sender === 'own' ? (visitorName() ?? 'You') : sender === 'other' ? chat.agentName : '', text: m.text, time: time(m.at) };
+      return m.failed ? [bubble, { id: `${m.id}:failed`, sender: 'system', author: '', text: NOT_SENT, time: '' }] : [bubble];
+    });
+    return shown.length ? shown : [greeting()];
+  };
 
   // Opening moves focus into the panel: to the welcome card's start button, the
   // closed view's "Start a new chat" (opened with the keyboard only: a button the
@@ -217,6 +253,17 @@ function start(params: PanelParams): void {
 
   const send = (text: string, image?: string) => {
     if (!signedIn() || (!text.trim() && !image)) return;
+    if (core) {
+      if (image) return; // the backend takes text only
+      if (!sentOnce) {
+        sentOnce = true;
+        post(params, { type: 'visitor-message' });
+      }
+      post(params, { type: 'chat-send', text: text.trim(), clientMessageId: crypto.randomUUID() });
+      state.replies = [];
+      update();
+      return;
+    }
     // The first one retires the launcher's hint on the host page.
     if (!state.messages.some((m) => m.sender === 'own')) post(params, { type: 'visitor-message' });
     push({ sender: 'own', author: visitorName() ?? 'You', text, image });
@@ -230,7 +277,7 @@ function start(params: PanelParams): void {
       const text = pendingGreet;
       pendingGreet = '';
       send(text);
-    } else if (session.state.status === 'unauthenticated') {
+    } else if (authStatus() === 'unauthenticated') {
       const composer = document.querySelector<DsChatComposer>('ds-chat-composer');
       if (composer) composer.value = pendingGreet;
       pendingGreet = '';
@@ -245,6 +292,10 @@ function start(params: PanelParams): void {
   };
 
   const seedConversation = () => {
+    if (core) {
+      if (!coreVisible().length) state.replies = replies;
+      return;
+    }
     if (!state.messages.length) {
       push({ sender: 'other', author: chat.agentName, text: GREETING });
       state.replies = replies;
@@ -258,7 +309,8 @@ function start(params: PanelParams): void {
 
   const endChat = () => {
     state.confirmOpen = false;
-    push({ sender: 'system', author: '', text: 'You ended the chat' });
+    if (core) post(params, { type: 'chat-end' });
+    else push({ sender: 'system', author: '', text: 'You ended the chat' });
     setView('closed');
   };
 
@@ -270,6 +322,7 @@ function start(params: PanelParams): void {
 
   const restart = () => {
     state.messages = [];
+    for (const m of coreChat.messages) coreChat.hidden.add(m.id); // the loader opens a new conversation with the next message
     state.replies = [];
     // The consent note is dismissed for one conversation: a new one shows it again.
     state.consentDismissed = false;
@@ -307,7 +360,7 @@ function start(params: PanelParams): void {
 
   /** The conversation as plain text, saved by the visitor's browser (nothing leaves the panel). */
   const downloadTranscript = () => {
-    const lines = state.messages.map((m) => (m.sender === 'system' ? `— ${m.text}` : `[${m.time}] ${m.author}: ${m.text || '(picture)'}`));
+    const lines = messagesShown().map((m) => (m.sender === 'system' ? `— ${m.text}` : `[${m.time}] ${m.author}: ${m.text || '(picture)'}`));
     const url = URL.createObjectURL(new Blob([lines.join('\n')], { type: 'text/plain' }));
     const link = document.createElement('a');
     link.href = url;
@@ -411,7 +464,7 @@ function start(params: PanelParams): void {
             ? html`<ds-consent-banner @ds-dismiss=${dismissConsent}><span>${chat.consent}</span></ds-consent-banner>`
             : nothing}
           ${repeat(
-            state.messages,
+            messagesShown(),
             (m) => m.id,
             (m) => html`<ds-message-bubble sender=${m.sender} author=${m.author} time=${m.sender === 'system' ? '' : m.time}
               >${m.image ? html`<img slot="attachment" src=${m.image} alt="Picture you sent" />` : nothing}${m.text}</ds-message-bubble
@@ -454,13 +507,13 @@ function start(params: PanelParams): void {
   };
 
   const update = () => {
-    const status = STATUS_TEXT[session.state.status];
+    const status = statusText();
     const chatting = state.view === 'chat';
     render(
-      html`<main class="panel" data-auth=${session.state.status} data-view=${state.view}>
+      html`<main class="panel" data-auth=${authStatus()} data-view=${state.view}>
           <ds-chat-panel open fill label=${chat.brand}>
             ${state.view === 'welcome' ? nothing : renderHeader(chatting)} ${renderBody()} ${renderOverlay()}
-            ${chatting && state.replies.length && signedIn()
+            ${chatting && state.replies.length && signedIn() && (!core || !coreVisible().length)
               ? html`<ds-quick-replies slot="composer" class="replies" .replies=${state.replies}
                   @ds-quick-reply=${(e: CustomEvent<{ value: string }>) => send(e.detail.value)}></ds-quick-replies>`
               : nothing}
@@ -470,8 +523,8 @@ function start(params: PanelParams): void {
                   ?disabled=${!signedIn()}
                   placeholder=${status || chat.placeholder}
                   send-icon=${chat.sendIcon}
-                  .maxLength=${chat.maxLength || undefined}
-                  ?attachments=${chat.attachments}
+                  .maxLength=${(core ? Math.min(chat.maxLength || CHAT_SEND_MAX_LENGTH, CHAT_SEND_MAX_LENGTH) : chat.maxLength) || undefined}
+                  ?attachments=${chat.attachments && !core}
                   ?emoji=${chat.emoji}
                   ?emoji-open=${state.overlay === 'emoji'}
                   @ds-send=${(e: CustomEvent<{ text: string }>) => send(e.detail.text)}
@@ -526,10 +579,33 @@ function start(params: PanelParams): void {
         applySelection(document.documentElement, params.system, message.mode);
         break;
       case 'auth':
-        void session.accept(message.token);
+        void session?.accept(message.token);
         break;
       case 'auth-unavailable':
-        session.unavailable();
+        session?.unavailable();
+        break;
+      case 'chat-session':
+        if (!core) break;
+        coreAuth = authOf(message);
+        onAuthChange();
+        break;
+      case 'chat-state':
+        if (!core) break;
+        coreChat.conversation = message.conversation;
+        // An open conversation found at the start (a signed-in customer's) skips the welcome card; a closed one ends the chat.
+        if (message.conversation === 'closed' && state.view === 'chat') setView('closed');
+        else if ((message.conversation === 'queued' || message.conversation === 'with-agent') && state.view === 'welcome') startChat();
+        else update();
+        break;
+      case 'chat-messages':
+        if (!core) break;
+        coreChat.messages = message.messages;
+        update();
+        break;
+      case 'chat-realtime':
+        if (!core) break;
+        live ??= createLive({ send: (out) => post(params, out) });
+        live.accept(message);
         break;
       case 'layout':
         state.compact = message.compact;
@@ -565,7 +641,7 @@ function start(params: PanelParams): void {
   document.body.append(fileInput);
   post(params, { type: 'ready' });
   post(params, { type: 'resize', size: 'regular' });
-  session.start();
+  session?.start();
 }
 
 async function main(): Promise<void> {

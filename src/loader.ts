@@ -19,6 +19,10 @@
  * the tenant secret). It is called when the panel needs a token, with
  * `refresh: true` when the last one was rejected or is about to expire.
  * `undefined` means the visitor isn't signed in: the panel says so.
+ *
+ * Core mode: with `data-widget-key` and `data-api` (the chat backend's origin) the widget talks to
+ * platform-core's customer chat API from the host page (see `./chat`), and `getToken` returns the
+ * customer's Keycloak access token for the API instead (or `undefined`: an anonymous visitor).
  */
 import { assertValidSystemId, assertValidVersion } from '@ds/tokens';
 import { assertTokensShape, cdnBase, configUrl, effectiveDataset, isRecord, pointerUrl, readEmbedConfigLeniently, readWidgetSettingsResponse, tokensUrl } from './config';

@@ -8,7 +8,7 @@
   {
     "name": "launcher chunk, with Lit and shared chunks",
     "path": "dist/embed/v1/assets/launcher-*.js",
-    "limit": "35 KB",
+    "limit": "45 KB",
     "gzip": true
   },
   {

@@ -31,6 +31,9 @@
  *   chat backend.
  * - The launcher's hint (`data-hint`, `data-hint-*`) shows until the visitor
  *   first opens the chat; it stays hidden after the panel closes again.
+ * - Core mode (`data-widget-key` and `data-api`): a `ChatBridge` (`./chat/bridge`) makes every call to the chat
+ *   backend from here, on the host's origin, and the panel only shows the conversation (the `chat-*` messages).
+ *   It starts when the panel is first opened and stops with the element.
  * - The greeting (`data-greet`, `data-greet-*`) opens above the launcher
  *   `delay` seconds after load. It retires for the page view when the visitor
  *   opens the chat (from the launcher or the greeting), dismisses it (focus
@@ -44,6 +47,8 @@ import { getSystemMode, resolveMode, watchSystemMode } from '@ds/engine';
 import { applyEmbedTokens, EMBED_ROOT_CLASS } from '@ds/engine/embed';
 import { DsChatbar, DsChatLauncher, DsGreetWindow, isIconName, ScopedElementsMixin, type IconName, type OpenChangeDetail } from '@ds/lit';
 import type { CanonicalTokenMap, ColorMode } from '@ds/tokens';
+import { ChatBridge } from './chat/bridge';
+import { CoreClient } from './chat/client';
 import { isDismissKey, launcherLabel, panelUrl, type EmbedConfig } from './config';
 import { envelope, isAuthToken, listen, parsePanelMessage, type LoaderMessage, type PanelMessage, type PanelSize } from './protocol';
 
@@ -187,6 +192,8 @@ export class DsChatWidget extends ScopedElementsMixin(LitElement) {
   readonly #cleanup: (() => void)[] = [];
   /** Numbers the panel's token requests, so only the latest answer reaches it. */
   #tokenRequests = 0;
+  /** Core mode: the conversation, kept on this page's origin. Created when the panel is first opened. */
+  #bridge: ChatBridge | undefined;
 
   override connectedCallback(): void {
     super.connectedCallback();
@@ -227,6 +234,8 @@ export class DsChatWidget extends ScopedElementsMixin(LitElement) {
     this.removeEventListener('pointerdown', this.#onInput, true);
     clearTimeout(this.#readyTimer);
     clearTimeout(this.#greetingTimer);
+    this.#bridge?.dispose();
+    this.#bridge = undefined;
   }
 
   /** The greeting, unless the trigger is the chat card (the card is the first view and takes its place). */
@@ -394,8 +403,8 @@ export class DsChatWidget extends ScopedElementsMixin(LitElement) {
 
   /** Later mode changes go over the protocol: changing `src` would reload the conversation. */
   #createPanelSrc(): string {
-    const { system, version, dir, base, chat } = this.options;
-    return panelUrl(new URL(base), { system, version, mode: this.mode, dir, origin: location.origin, chat }).href;
+    const { system, version, dir, base, chat, core } = this.options;
+    return panelUrl(new URL(base), { system, version, mode: this.mode, dir, origin: location.origin, chat, core: Boolean(core) }).href;
   }
 
   #post(message: LoaderMessage): void {
@@ -424,8 +433,28 @@ export class DsChatWidget extends ScopedElementsMixin(LitElement) {
     }
   };
 
+  /** Core mode: the bridge, made on first use. */
+  #chat(): ChatBridge | undefined {
+    const { core, getToken } = this.options;
+    if (!core) return undefined;
+    this.#bridge ??= new ChatBridge({
+      api: new CoreClient(core),
+      getToken: async (refresh) => {
+        try {
+          return await getToken?.({ refresh });
+        } catch {
+          console.error('[ds-chat] the host page could not provide a session token (getToken failed).');
+          return undefined;
+        }
+      },
+      post: (message) => this.#post(message),
+    });
+    return this.#bridge;
+  }
+
   async #open(): Promise<void> {
     this.open = true;
+    this.#chat()?.setOpen(true);
     this.hintRetired = true; // the hint led the visitor here; it does not come back when the panel closes
     this.#retireGreeting();
     if (this.panelReady) {
@@ -451,6 +480,7 @@ export class DsChatWidget extends ScopedElementsMixin(LitElement) {
 
   async #close(): Promise<void> {
     this.open = false;
+    this.#bridge?.setOpen(false);
     // A launcher hidden while open (`data-launcher-hide-on-open`) can take focus only once it is shown again.
     await this.updateComplete;
     await this.launcher?.updateComplete;
@@ -482,6 +512,7 @@ export class DsChatWidget extends ScopedElementsMixin(LitElement) {
         this.panelReady = true;
         this.#post({ type: 'mode', mode: this.mode }); // in case it changed while the panel loaded
         this.#post({ type: 'layout', compact: this.compact });
+        this.#bridge?.panelReady();
         if (this.open) await this.#focusPanel();
         this.#sendPendingGreet();
         break;
@@ -497,7 +528,23 @@ export class DsChatWidget extends ScopedElementsMixin(LitElement) {
         break;
       case 'token-request':
       case 'auth-refresh':
-        await this.#sendToken({ refresh: message.type === 'auth-refresh' });
+        // Core mode: the host's token never goes to the panel; the bridge sends it to the API.
+        if (!this.options.core) await this.#sendToken({ refresh: message.type === 'auth-refresh' });
+        break;
+      case 'chat-send':
+        this.#bridge?.send(message.text, message.clientMessageId);
+        break;
+      case 'chat-end':
+        this.#bridge?.end();
+        break;
+      case 'chat-refresh':
+        this.#bridge?.refresh();
+        break;
+      case 'chat-realtime-request':
+        this.#bridge?.realtimeRequested();
+        break;
+      case 'chat-live':
+        this.#bridge?.setLive(message.live);
         break;
     }
   }
