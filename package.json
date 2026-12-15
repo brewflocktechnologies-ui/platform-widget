@@ -1,0 +1,35 @@
+{
+  "name": "@ds/embed",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Chat embed: a tiny classic loader script, the in-page launcher (shadow DOM) and the iframe conversation panel, talking over a typed postMessage protocol.",
+  "exports": {
+    "./protocol": "./src/protocol.ts",
+    "./origin": "./src/origin.ts",
+    "./config": "./src/config.ts",
+    "./session": "./src/panel/session.ts",
+    "./server": "./src/server.ts"
+  },
+  "scripts": {
+    "build": "vite build && vite build -c vite.loader.config.ts",
+    "size": "size-limit",
+    "test": "vitest run && size-limit",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@ds/engine": "workspace:*",
+    "@ds/lit": "workspace:*",
+    "@ds/tokens": "workspace:*",
+    "lit": "3.3.3"
+  },
+  "devDependencies": {
+    "@size-limit/preset-small-lib": "14.3.0",
+    "@types/node": "^22.10.2",
+    "jsdom": "^25.0.1",
+    "size-limit": "14.3.0",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.7",
+    "vitest": "3.2.7"
+  }
+}

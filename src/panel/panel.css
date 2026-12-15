@@ -1,0 +1,54 @@
+/* The panel is its own document on our origin: tokens come from the design
+   system's tokens.css, selected by data-ds-system / data-ds-mode on <html>. */
+html,
+body {
+  block-size: 100%;
+  margin: 0;
+}
+
+body {
+  background-color: var(--ds-color-surface-canvas);
+  color: var(--ds-color-foreground-1);
+  font-family: var(--ds-font-family-base);
+  font-size: var(--ds-font-size-300);
+  line-height: var(--ds-line-height-300);
+}
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  block-size: 100%;
+}
+
+/* The chat window shell fills the frame; the loader's iframe already draws the border, radius and shadow. */
+.panel > ds-chat-panel {
+  flex: 1 1 auto;
+  min-block-size: 0;
+}
+
+.panel > ds-chat-panel::part(panel) {
+  border-style: none;
+  box-shadow: none;
+}
+
+.replies {
+  padding-block: var(--ds-spacing-s);
+  padding-inline: var(--ds-spacing-l);
+  background-color: var(--ds-color-surface-card);
+}
+
+/* Sent pictures: a thumbnail-sized attachment in the bubble. */
+ds-message-bubble img[slot='attachment'] {
+  inline-size: calc(var(--ds-spacing-xxxl) * 5);
+}
+
+/* Session status ("Connecting…", "Sign-in required"); not rendered once signed in. */
+.status {
+  margin: 0;
+  padding-block: var(--ds-spacing-s);
+  padding-inline: var(--ds-spacing-l);
+  background-color: var(--ds-color-surface-card);
+  color: var(--ds-color-foreground-2);
+  font-size: var(--ds-font-size-200);
+  line-height: var(--ds-line-height-200);
+}

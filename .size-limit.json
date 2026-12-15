@@ -1,0 +1,19 @@
+[
+  {
+    "name": "loader.js (all that loads before the launcher chunk)",
+    "path": "dist/embed/v1/loader.js",
+    "limit": "15 KB",
+    "gzip": true
+  },
+  {
+    "name": "launcher chunk, with Lit and shared chunks",
+    "path": "dist/embed/v1/assets/launcher-*.js",
+    "limit": "35 KB",
+    "gzip": true
+  },
+  {
+    "name": "panel (on demand, informational)",
+    "path": "dist/embed/v1/assets/panel-*.js",
+    "gzip": true
+  }
+]
