@@ -95,6 +95,9 @@ const STATUS_TEXT: Record<AuthState['status'], string> = {
   unauthenticated: 'Sign-in required',
 };
 
+/** Core mode: what the visitor is told about an open conversation. No name: the assigned agent's is not known here. */
+const CONVERSATION_TEXT: Record<ChatConversationState, string> = { none: '', queued: 'Waiting for an agent', 'with-agent': 'An agent has joined', closed: '' };
+
 const PRESENCE_TEXT: Record<Exclude<EmbedChat['presence'], 'none'>, string> = { online: 'Online', away: 'Away', busy: 'Busy', offline: 'Offline' };
 
 /** A registry icon name from the URL, else `fallback` (logged: the loader checks only the format). */
@@ -544,6 +547,10 @@ function start(params: PanelParams): void {
       html`<main class="panel" data-auth=${authStatus()} data-view=${state.view}>
           <ds-chat-panel open fill label=${chat.brand}>
             ${state.view === 'welcome' ? nothing : renderHeader(chatting)} ${renderBody()} ${renderOverlay()}
+            ${core
+              ? // Always there, so a screen reader hears it change. Silent while the session is not ready: the footer says why.
+                html`<p slot="header" class="conversation-status" role="status">${chatting && signedIn() ? CONVERSATION_TEXT[coreChat.conversation] : ''}</p>`
+              : nothing}
             ${chatting && state.replies.length && signedIn() && (!core || !coreVisible().length)
               ? html`<ds-quick-replies slot="composer" class="replies" .replies=${state.replies}
                   @ds-quick-reply=${(e: CustomEvent<{ value: string }>) => send(e.detail.value)}></ds-quick-replies>`

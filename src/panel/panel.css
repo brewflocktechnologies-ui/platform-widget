@@ -42,8 +42,14 @@ ds-message-bubble img[slot='attachment'] {
   inline-size: calc(var(--ds-spacing-xxxl) * 5);
 }
 
-/* Session status ("Connecting…", "Sign-in required"); not rendered once signed in. */
-.status {
+/* Session status ("Connecting…", "Sign-in required"); not rendered once signed in.
+   Conversation status (core mode): under the header, always in the document, without a box while empty. */
+.conversation-status:empty {
+  padding-block: 0;
+}
+
+.status,
+.conversation-status {
   margin: 0;
   padding-block: var(--ds-spacing-s);
   padding-inline: var(--ds-spacing-l);

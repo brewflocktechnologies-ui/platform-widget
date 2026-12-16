@@ -967,6 +967,52 @@ describe('core mode (the chat backend)', () => {
   });
 });
 
+describe('conversation status in core mode', () => {
+  const startCore = () => startPanel({ query: { core: '1' } });
+  const region = () => $('p.conversation-status')!;
+  const state = (panel: Panel, conversation: 'none' | 'queued' | 'with-agent' | 'closed') => fromHost(panel, { type: 'chat-state', conversation });
+
+  it('says waiting while queued, then that an agent has joined, and nothing once closed', async () => {
+    const panel = await startCore();
+    await fromHost(panel, { type: 'chat-session', status: 'ready' });
+    const live = region(); // there before it has text, so a screen reader hears the change
+    expect([live.getAttribute('role'), live.textContent]).toEqual(['status', '']);
+    await state(panel, 'queued');
+    expect(region().textContent).toBe('Waiting for an agent');
+    await state(panel, 'with-agent');
+    expect(region().textContent).toBe('An agent has joined');
+    await state(panel, 'queued');
+    expect(region().textContent).toBe('Waiting for an agent');
+    await state(panel, 'closed');
+    expect(main().dataset.view).toBe('closed');
+    expect(region().textContent).toBe('');
+    await fire('ds-chat-status', 'ds-start-new');
+    await fire('ds-welcome-card', 'ds-start');
+    expect(region().textContent).toBe('');
+    expect(region()).toBe(live);
+  });
+
+  it('keeps quiet while the session is not ready, and shows the state again after it is', async () => {
+    const panel = await startCore();
+    await fromHost(panel, { type: 'chat-session', status: 'ready' });
+    await state(panel, 'with-agent');
+    await fromHost(panel, { type: 'chat-session', status: 'unavailable', reason: 'error' });
+    expect(region().textContent).toBe('');
+    await fromHost(panel, { type: 'chat-session', status: 'connecting' });
+    expect(region().textContent).toBe('');
+    await fromHost(panel, { type: 'chat-session', status: 'ready' });
+    expect(region().textContent).toBe('An agent has joined');
+    await state(panel, 'none');
+    expect(region().textContent).toBe('');
+  });
+
+  it('has no conversation status in the MVPDS mode', async () => {
+    const panel = await startPanel();
+    await startChat(panel);
+    expect($('p.conversation-status')).toBeNull();
+  });
+});
+
 describe('ticks and typing in core mode', () => {
   const message = (id: string, sender: 'own' | 'other', seq: number, extra: Record<string, unknown> = {}) => ({ id, seq, sender, text: id, at: 1_700_000_000_000, ...extra });
   const startCore = (query: Record<string, string> = {}) => startPanel({ query: { core: '1', ...query } });
