@@ -10,16 +10,11 @@
  *                             the host page must load the widget from it)
  */
 import { expect, test, type FrameLocator } from '@playwright/test';
-import dns from 'node:dns';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-
-// Node on Windows does not resolve *.localhost names; the gateway listens on 127.0.0.1 (the browser resolves them itself)
-const lookup = dns.lookup;
-// @ts-expect-error the overloads of dns.lookup are wider than this wrapper needs
-dns.lookup = (host: string, options: unknown, callback: unknown) => lookup(host.endsWith('.localhost') ? '127.0.0.1' : host, options as never, callback as never);
+import { reachable } from './localhost';
 
 const INFRA_TESTS = process.env.PLATFORM_INFRA_TESTS ?? resolve(import.meta.dirname, '../../../../INFRA/platform-infra/tests');
 const HOST = 'http://chat-sim.platform.localhost';
@@ -32,14 +27,6 @@ let bearer = '';
 let adminToken: () => Promise<string>;
 let fixture: { tenantId: string; workspaceId: string; widgetKey: string };
 let beat: ReturnType<typeof setInterval> | undefined;
-
-const reachable = async (url: string) => {
-  try {
-    return (await fetch(url, { signal: AbortSignal.timeout(2000) })).status < 500;
-  } catch {
-    return false;
-  }
-};
 
 const staff = (method: string, path: string, body?: Json) =>
   call(method, `/api/v1/chat${path}`, { bearer, tenant: fixture.tenantId, body });
