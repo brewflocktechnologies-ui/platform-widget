@@ -6,12 +6,12 @@
  * are dispatched on `window` with the panel's origin and window as source,
  * and what the widget posts is read from a spy on that window.
  *
- * The launcher and greeting are real `@ds/lit` elements; the tests talk to
+ * The launcher and greeting are real `lit-components` elements; the tests talk to
  * them through their properties and the events they fire, not their markup.
  * The full browser behaviour (focus, layout, keyboard) is the embed-fixture
  * e2e (AT-14, AT-15).
  */
-import type { DsChatbar, DsChatLauncher, DsGreetWindow } from '@ds/lit';
+import type { DsChatbar, DsChatLauncher, DsGreetWindow } from '@brewflocktechnologies-ui/lit-components';
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import { readEmbedConfig } from '../src/config';
 import { mountChatWidget } from '../src/launcher';

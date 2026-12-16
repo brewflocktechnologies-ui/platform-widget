@@ -24,7 +24,7 @@
  * platform-core's customer chat API from the host page (see `./chat`), and `getToken` returns the
  * customer's Keycloak access token for the API instead (or `undefined`: an anonymous visitor).
  */
-import { assertValidSystemId, assertValidVersion } from '@ds/tokens';
+import { assertValidSystemId, assertValidVersion } from '@brewflocktechnologies-ui/design-tokens/ids';
 import { assertTokensShape, cdnBase, configUrl, effectiveDataset, isRecord, pointerUrl, readEmbedConfigLeniently, readWidgetSettingsResponse, tokensUrl } from './config';
 import type * as Launcher from './launcher';
 

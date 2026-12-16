@@ -11,14 +11,9 @@
  *   api/embed/config?system=<id>       the chat widget settings (GET, 60 s): see `configUrl`
  *   api/embed/session                  the panel's session check (POST, never cached)
  */
-import {
-  assertValidSystemId,
-  assertValidVersion,
-  colorModePreferences,
-  type CanonicalTokenMap,
-  type ColorMode,
-  type ColorModePreference,
-} from '@ds/tokens';
+import { colorModePreferences, type ColorModePreference } from '@brewflocktechnologies-ui/design-tokens';
+import type { CanonicalTokenMap, ColorMode } from '@brewflocktechnologies-ui/design-tokens/canonical';
+import { assertValidSystemId, assertValidVersion } from '@brewflocktechnologies-ui/design-tokens/ids';
 import { assertValidOrigin, isApiOrigin, isSecureOrLocal } from './origin';
 
 export type Direction = 'ltr' | 'rtl';
@@ -1099,7 +1094,7 @@ export function readPanelParams(context: PanelContext): PanelParams {
 }
 
 /**
- * Same as `colorModes` in @ds/tokens. Kept local: `canonical.ts` computes
+ * Same as `colorModes` in design-tokens. Kept local: `canonical.ts` computes
  * `canonicalTokenNames` with a top-level `.map()`, which Rollup must keep even
  * with `"sideEffects"` set, so importing `colorModes` adds the whole canonical
  * table to the loader (1.25 → 2.74 KB gz).

@@ -19,9 +19,8 @@
     "test:live": "playwright test -c playwright.live.config.ts"
   },
   "dependencies": {
-    "@ds/engine": "link:../MVPDS/packages/engine",
-    "@ds/lit": "link:../MVPDS/packages/lit",
-    "@ds/tokens": "link:../MVPDS/packages/tokens",
+    "@brewflocktechnologies-ui/design-tokens": "^0.1.0-rehearsal.1",
+    "@brewflocktechnologies-ui/lit-components": "^0.1.0-rehearsal.1",
     "centrifuge": "5.8.0",
     "lit": "3.3.3"
   },
@@ -34,5 +33,6 @@
     "typescript": "^5.7.2",
     "vite": "^6.0.7",
     "vitest": "3.2.7"
-  }
+  },
+  "packageManager": "pnpm@10.19.0"
 }

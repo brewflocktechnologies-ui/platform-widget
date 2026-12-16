@@ -4,18 +4,18 @@
  * with its own URL query and host origin, and removes the window/document
  * listeners it added afterwards.
  *
- * `@ds/lit/define` is mocked out: the chat components stay undefined elements,
+ * `lit-components/define` is mocked out: the chat components stay undefined elements,
  * which is all the panel's own logic needs (the attributes it renders, the
- * events it listens for). Their rendering is covered by the `@ds/lit` browser
+ * events it listens for). Their rendering is covered by the `lit-components` browser
  * tests, and the whole panel in a real frame by the embed-fixture e2e (AT-15).
  * The parent window is a light-DOM iframe's window, so `postMessage` to the
  * host and messages from it go through real windows.
  */
-import type { DsChatComposer } from '@ds/lit';
+import type { DsChatComposer } from '@brewflocktechnologies-ui/lit-components';
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import { envelope, parsePanelMessage, type LoaderMessage, type PanelMessage } from '../src/protocol';
 
-vi.mock('@ds/lit/define', () => ({}));
+vi.mock('@brewflocktechnologies-ui/lit-components/define', () => ({}));
 
 const PANEL_BASE = `${location.origin}/`;
 const SESSION_URL = `${PANEL_BASE}api/embed/session`;

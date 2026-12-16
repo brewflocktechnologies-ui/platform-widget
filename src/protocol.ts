@@ -12,7 +12,7 @@
  * unknown types, no missing or extra fields. Anything else is ignored.
  * Senders always name the exact target origin, never `*`.
  */
-import type { ColorMode } from '@ds/tokens';
+import type { ColorMode } from '@brewflocktechnologies-ui/design-tokens/canonical';
 import { isRealtimeEndpoint } from './origin';
 
 export const PROTOCOL = 'ds-chat';
