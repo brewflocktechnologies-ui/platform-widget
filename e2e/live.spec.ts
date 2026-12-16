@@ -5,8 +5,9 @@
  *
  *   in platform-infra:   bash scripts/up-local.sh --all ; docker compose --profile chat-sim up -d
  *                        node tests/chat-setup.mjs            (writes tests/chat-setup.local.json)
- *   in the MVPDS clone:  pnpm tokens          here: pnpm build
- *   then:                pnpm test:live
+ *   in platform-tenanthemes:  pnpm build      here: pnpm build
+ *   then:                     pnpm test:live  (CDN_ORIGIN: the widget's origin, default http://widget.platform.localhost;
+ *                             the host page must load the widget from it)
  */
 import { expect, test, type FrameLocator } from '@playwright/test';
 import dns from 'node:dns';
@@ -22,7 +23,7 @@ dns.lookup = (host: string, options: unknown, callback: unknown) => lookup(host.
 
 const INFRA_TESTS = process.env.PLATFORM_INFRA_TESTS ?? resolve(import.meta.dirname, '../../../../INFRA/platform-infra/tests');
 const HOST = 'http://chat-sim.platform.localhost';
-const WIDGET = 'http://widget.platform.localhost';
+const WIDGET = process.env.CDN_ORIGIN ?? 'http://widget.platform.localhost';
 const CENTRIFUGO_METRICS = 'http://127.0.0.1:8000/metrics';
 
 type Json = Record<string, any>;

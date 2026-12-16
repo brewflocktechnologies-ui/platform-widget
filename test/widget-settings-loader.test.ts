@@ -142,3 +142,82 @@ describe('loader: widget settings', () => {
     expect(options.hint?.text).toBe('Hi');
   });
 });
+
+describe('loader: widget settings in core mode', () => {
+  const API = 'https://api.example';
+  const KEY = 'acme-shop.k3J9';
+  const CORE_CONFIG = `${API}/api/v1/chat/widget/config?key=${KEY}`;
+  const core = { system: 'acme', widgetKey: KEY, api: API };
+  const requested = () => fetchMock.mock.calls.map(([url]) => String(url));
+
+  it('asks the platform API by widget key, without credentials, and never api/embed/config', async () => {
+    serve({ [CORE_CONFIG]: () => Response.json({ attributes: null }) });
+    await runLoader(loaderScript(core));
+    await vi.waitFor(() => expect(mountChatWidget).toHaveBeenCalledTimes(1));
+    expect(fetchMock.mock.calls.map(([url, init]) => [String(url), init?.credentials])).toContainEqual([CORE_CONFIG, 'omit']);
+    expect(requested().filter((url) => url.includes('api/embed/config'))).toEqual([]);
+  });
+
+  it('replaces the look-and-feel attributes, never the snippet-only ones', async () => {
+    const attributes = {
+      'data-brand': 'Saved',
+      'data-system': 'other',
+      'data-mode': 'light',
+      'data-dir': 'ltr',
+      'data-widget-key': 'other.key',
+      'data-api': 'https://evil.example',
+    };
+    serve({ [CORE_CONFIG]: () => Response.json({ attributes }) });
+    await runLoader(loaderScript({ ...core, mode: 'dark', dir: 'rtl', brand: 'Snippet', launcherShape: 'square' }));
+    await vi.waitFor(() => expect(mountChatWidget).toHaveBeenCalledTimes(1));
+    const options = mountChatWidget.mock.calls[0][0];
+    expect(options).toMatchObject({ system: 'acme', mode: 'dark', dir: 'rtl', core: { widgetKey: KEY, api: API } });
+    expect(options.chat.brand).toBe('Saved');
+    expect(options.launcher.shape).toBe('circle');
+  });
+
+  it.each([
+    ['null attributes', () => Response.json({ attributes: null }), 0],
+    ['a 404', () => new Response('CHAT_WIDGET_NOT_AVAILABLE', { status: 404 }), 0],
+    ['a 500', () => new Response('boom', { status: 500 }), 1],
+    ['invalid JSON', () => new Response('<html>', { status: 200 }), 1],
+  ])('keeps the snippet’s attributes on %s', async (_case, answer, warned) => {
+    serve({ [CORE_CONFIG]: answer });
+    await runLoader(loaderScript({ ...core, brand: 'Snippet' }));
+    await vi.waitFor(() => expect(mountChatWidget).toHaveBeenCalledTimes(1));
+    expect(mountChatWidget.mock.calls[0][0].chat.brand).toBe('Snippet');
+    expect(warnings).toHaveBeenCalledTimes(warned);
+    expect(errors).not.toHaveBeenCalled();
+  });
+
+  it('mounts with the snippet’s attributes once the request is 3 s old', async () => {
+    const timeout = new AbortController();
+    const timeoutSpy = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(timeout.signal);
+    serve({});
+    const files = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation((input, init) => {
+      if (String(input) !== CORE_CONFIG) return files(input, init);
+      return new Promise((_resolve, reject) => init?.signal?.addEventListener('abort', () => reject(init.signal?.reason)));
+    });
+    await runLoader(loaderScript({ ...core, brand: 'Snippet' }));
+    await vi.waitFor(() => expect(requested()).toContain(CORE_CONFIG));
+    expect(timeoutSpy).toHaveBeenCalledWith(3000);
+    expect(mountChatWidget).not.toHaveBeenCalled();
+    timeout.abort(new DOMException('timed out', 'TimeoutError'));
+    await vi.waitFor(() => expect(mountChatWidget).toHaveBeenCalledTimes(1));
+    expect(mountChatWidget.mock.calls[0][0].chat.brand).toBe('Snippet');
+  });
+
+  it.each([
+    ['an invalid data-api', { api: 'http://api.example' }],
+    ['a data-api with a path', { api: 'https://api.example/v1' }],
+    ['no data-api', { api: '' }],
+    ['an invalid data-widget-key', { widgetKey: 'a/b' }],
+  ])('makes no settings request with %s, and still mounts', async (_case, bad) => {
+    serve({});
+    await runLoader(loaderScript({ ...core, ...bad, brand: 'Snippet' }));
+    await vi.waitFor(() => expect(mountChatWidget).toHaveBeenCalledTimes(1));
+    expect(requested().filter((url) => url.includes('config'))).toEqual([]);
+    expect(mountChatWidget.mock.calls[0][0].chat.brand).toBe('Snippet');
+  });
+});

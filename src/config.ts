@@ -8,8 +8,9 @@
  *   embed/v1/assets/*-<hash>.js        immutable
  *   ds/<system>/current.json           { "version": … }, short TTL (60 s)
  *   ds/<system>/<version>/tokens.*     immutable
- *   api/embed/config?system=<id>       the chat widget settings (GET, 60 s): see `configUrl`
+ *   api/embed/config?system=<id>       the chat widget settings, MVPDS mode (GET, 60 s): see `configUrl`
  *   api/embed/session                  the panel's session check (POST, never cached)
+ * In core mode the settings come from the platform API instead (`/api/v1/chat/widget/config`).
  */
 import { colorModePreferences, type ColorModePreference } from '@brewflocktechnologies-ui/design-tokens';
 import type { CanonicalTokenMap, ColorMode } from '@brewflocktechnologies-ui/design-tokens/canonical';
@@ -980,10 +981,16 @@ export const sessionUrl = (base: URL) => new URL('api/embed/session', base);
 export const pointerUrl =(base: URL, system: string) => new URL(`ds/${system}/current.json`, base);
 
 /**
- * The widget settings endpoint: the chat widget settings the Studio saved for `system`, as the `data-*` attributes
- * the snippet would carry (`embedAttributes`). Public, like `current.json`; it holds no secret.
+ * The widget settings endpoint: the saved chat widget settings, as the `data-*` attributes the snippet would carry
+ * (`embedAttributes`). Public, like `current.json`; it holds no secret. In core mode it is the platform API's, by
+ * widget key; otherwise the Studio's on the CDN origin, by `system`.
  */
-export function configUrl(base: URL, system: string): URL {
+export function configUrl(base: URL, system: string, core?: EmbedCore): URL {
+  if (core) {
+    const url = new URL('/api/v1/chat/widget/config', core.api);
+    url.searchParams.set('key', core.widgetKey);
+    return url;
+  }
   const url = new URL('api/embed/config', base);
   url.searchParams.set('system', system);
   return url;
@@ -1073,9 +1080,11 @@ function parentOrigin({ ancestorOrigins, referrer }: PanelContext): string | und
  * Reads and validates the panel's URL parameters. The claimed host origin must
  * match the real parent (`ancestorOrigins`, or the referrer where that is
  * missing). A parent that sends no referrer (`Referrer-Policy: no-referrer`)
- * can't be checked here; `frame-ancestors` still limits the parent to the
- * tenant's allowed origins, and the session token must be bound to the
- * claimed origin (`panel/session.ts`).
+ * can't be checked here; the session token must be bound to the claimed
+ * origin (`panel/session.ts`, MVPDS mode), and in core mode the API calls are
+ * made by the host page, whose `Origin` core checks. `frame-ancestors` limits
+ * the parent to https pages only (one fixed policy at the CDN), not to the
+ * tenant's origins.
  */
 export function readPanelParams(context: PanelContext): PanelParams {
   const query = new URLSearchParams(context.search);

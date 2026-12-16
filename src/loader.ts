@@ -7,9 +7,10 @@
  * Reads its `data-*` config, finds the CDN base from its own `src`, and in
  * parallel (1) resolves the published design-system version
  * (`ds/<system>/current.json`) and fetches its `tokens.json`, (2) imports
- * the launcher chunk, and (3) fetches the Studio's saved widget settings
- * (`api/embed/config`). Once the Studio has saved the system's settings they replace
- * the snippet's look-and-feel attributes; otherwise, or when the request fails, the snippet's attributes apply.
+ * the launcher chunk, and (3) fetches the saved widget settings: in core mode from the
+ * platform API by widget key (`/api/v1/chat/widget/config`), otherwise the Studio's
+ * (`api/embed/config`). Saved settings replace the snippet's look-and-feel attributes;
+ * without them, or when the request fails, the snippet's attributes apply.
  * Then it mounts one `<ds-chat-widget-v1>`. The panel
  * loads only when opened. Nothing on the host page is patched (no polyfills).
  *
@@ -25,7 +26,7 @@
  * customer's Keycloak access token for the API instead (or `undefined`: an anonymous visitor).
  */
 import { assertValidSystemId, assertValidVersion } from '@brewflocktechnologies-ui/design-tokens/ids';
-import { assertTokensShape, cdnBase, configUrl, effectiveDataset, isRecord, pointerUrl, readEmbedConfigLeniently, readWidgetSettingsResponse, tokensUrl } from './config';
+import { assertTokensShape, cdnBase, configUrl, effectiveDataset, isRecord, pointerUrl, readCore, readEmbedConfigLeniently, readWidgetSettingsResponse, tokensUrl } from './config';
 import type * as Launcher from './launcher';
 
 /** Hashed launcher chunk path relative to the loader, injected at build time from the Vite manifest. */
@@ -50,14 +51,28 @@ async function fetchJson(url: URL): Promise<unknown> {
 }
 
 /**
- * The Studio's saved widget settings for `system`, or undefined when the snippet's own attributes apply: the endpoint
- * does not know the system (404), or the request fails or times out (one warning). Never rejects.
+ * Where the saved settings are, or undefined for no request: a `data-widget-key` whose key or `data-api` is not usable
+ * (the read of the config below warns about it) asks nobody.
  */
-async function fetchWidgetSettings(base: URL, system: string): Promise<Record<string, string> | undefined> {
+function settingsUrl(base: URL, system: string, dataset: DOMStringMap): URL | undefined {
+  if (!dataset.widgetKey?.trim()) return configUrl(base, system);
   try {
-    const response = await fetch(configUrl(base, system), { credentials: 'omit', signal: AbortSignal.timeout(SETTINGS_TIMEOUT_MS) });
+    return configUrl(base, system, readCore(dataset));
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The saved widget settings, or undefined when the snippet's own attributes apply: nothing saved, the endpoint does not
+ * know the system or key (404), or the request fails or times out (one warning). Never rejects.
+ */
+async function fetchWidgetSettings(url: URL | undefined): Promise<Record<string, string> | undefined> {
+  if (!url) return undefined;
+  try {
+    const response = await fetch(url, { credentials: 'omit', signal: AbortSignal.timeout(SETTINGS_TIMEOUT_MS) });
     if (response.status === 404) return undefined;
-    if (!response.ok) throw new Error(`[ds-chat] api/embed/config: HTTP ${response.status}`);
+    if (!response.ok) throw new Error(`[ds-chat] ${url.pathname}: HTTP ${response.status}`);
     return readWidgetSettingsResponse(await response.json());
   } catch (error) {
     console.warn("[ds-chat] the chat settings could not be loaded: the snippet's attributes are used.", error);
@@ -71,7 +86,7 @@ async function boot(script: HTMLScriptElement): Promise<void> {
   assertValidSystemId(system);
   const base = cdnBase(script.src);
 
-  const settingsReady = fetchWidgetSettings(base, system);
+  const settingsReady = fetchWidgetSettings(settingsUrl(base, system, script.dataset));
   const systemReady = fetchJson(pointerUrl(base, system)).then(async (pointer) => {
     const version = isRecord(pointer) ? pointer.version : undefined;
     if (typeof version !== 'string') throw new Error(`[ds-chat] ${system}/current.json has no version`);
