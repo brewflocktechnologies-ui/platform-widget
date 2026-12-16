@@ -1,0 +1,62 @@
+# Manual: builds the commit, copies the widget to the environment's R2 bucket, purges loader.js and panel.html and checks
+# the hostname against the build. Rollback: run it again with `ref` set to the previous commit.
+# Environment secrets: R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, CF_API_TOKEN.
+# Environment variables: R2_ENDPOINT, R2_BUCKET, CF_ZONE_ID, CDN_BASE_URL.
+name: Deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        type: choice
+        options: [stage, production]
+        default: stage
+      ref:
+        description: Commit to deploy (empty, the branch the run starts from)
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+  packages: read
+
+concurrency:
+  group: deploy-${{ inputs.environment }}
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: ${{ inputs.environment }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          registry-url: https://npm.pkg.github.com
+          scope: '@brewflocktechnologies-ui'
+      - run: pnpm install --frozen-lockfile
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - run: pnpm build
+      - run: sudo apt-get update && sudo apt-get install -y rclone
+      - run: bash scripts/deploy-cdn.sh "r2:${R2_BUCKET}"
+        env:
+          RCLONE_CONFIG_R2_TYPE: s3
+          RCLONE_CONFIG_R2_PROVIDER: Cloudflare
+          RCLONE_CONFIG_R2_ENDPOINT: ${{ vars.R2_ENDPOINT }}
+          RCLONE_CONFIG_R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          RCLONE_CONFIG_R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ vars.R2_BUCKET }}
+          CDN_BASE_URL: ${{ vars.CDN_BASE_URL }}
+          PURGE_CMD: bash ${{ github.workspace }}/scripts/purge-cloudflare.sh
+          CF_ZONE_ID: ${{ vars.CF_ZONE_ID }}
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+      - run: bash scripts/verify-cdn.sh "$CDN_BASE_URL" dist cf-cache-status
+        env:
+          CDN_BASE_URL: ${{ vars.CDN_BASE_URL }}

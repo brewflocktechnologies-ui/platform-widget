@@ -9,5 +9,6 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     include: ['test/**/*.test.ts'],
+    coverage: { include: ['src/**/*.ts'], reporter: ['lcov', 'text-summary'] },
   },
 });
