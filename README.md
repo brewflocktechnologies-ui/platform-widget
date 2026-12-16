@@ -1,6 +1,6 @@
 # platform-widget (`@ds/embed`)
 
-The customer chat widget of the platform: a tiny loader script, an in-page launcher and an iframe conversation panel. It is the embed of the MVPDS design-system platform and is built from the MVPDS packages (`@ds/engine`, `@ds/lit`, `@ds/tokens`), which are linked from `../MVPDS/packages/*` (read-only here). Its look comes from the design system's tokens, published on the CDN as `ds/<system>/...`.
+The customer chat widget of the platform: a tiny loader script, an in-page launcher and an iframe conversation panel. It is built from the design-system packages `@brewflocktechnologies-ui/design-tokens` and `@brewflocktechnologies-ui/lit-components` (GitHub Packages; their repositories are `platform-designtokens` and `platform-litcomponents`). Its look comes from the design system's tokens, published on the CDN as `ds/<system>/...` by `platform-tenanthemes`.
 
 Two modes, chosen by the snippet:
 
@@ -28,7 +28,7 @@ Two modes, chosen by the snippet:
 | `data-typing-indicator`, `data-delivery-ticks` | `true` (default) or `false`. Core mode: the agent's typing indicator (and sending the visitor's own typing), and the sent / delivered / seen ticks on the visitor's messages. |
 | `data-mode`, `data-dir`, `data-hint`, `data-greet`, `data-launcher-*`, `data-brand`, `data-agent-name`, ... | Look and feel, as before (see `src/config.ts`). |
 
-`data-widget-key` and `data-api` come from the snippet only: the saved settings of the Studio never replace them. An invalid value is dropped with a console warning (both go together: a key without its API origin, or the reverse, leaves the widget in MVPDS mode).
+`data-widget-key` and `data-api` come from the snippet only: saved settings never replace them (nor `data-system`, `data-mode`, `data-dir`). An invalid value is dropped with a console warning (both go together: a key without its API origin, or the reverse, leaves the widget in MVPDS mode).
 
 Optionally the host page tells the widget who the customer is:
 
@@ -37,6 +37,12 @@ window.dsChat = { getToken: async ({ refresh }) => keycloakAccessToken /* or und
 ```
 
 In core mode the result is the customer's Keycloak access token. It is sent only to the API, as `Authorization: Bearer`, when the session starts (and renews), never to the panel. No token, or one core refuses, means an anonymous visitor, unless the site requires sign-in (the panel then says "Sign-in required"). In MVPDS mode `getToken` returns the MVPDS JWT as before.
+
+### Saved settings
+
+The loader also asks for the saved look-and-feel settings (3 s at most). In core mode it is `GET <data-api>/api/v1/chat/widget/config?key=<widget key>` on platform-core, answered `{ "attributes": { "data-…": "…" } | null }`; without `data-widget-key` it is the Studio's `api/embed/config` on the widget's origin. Saved attributes replace the snippet's look-and-feel ones. `null`, a 404, any failure or a timeout leaves the snippet's attributes in force. With a key or `data-api` that is not usable, nothing is asked.
+
+A host page with a strict CSP needs the widget's origin in `script-src`, `connect-src`, `frame-src` and `font-src`, and the API's origin in `connect-src` (`e2e/csp.spec.ts`).
 
 ## Architecture
 
@@ -109,7 +115,14 @@ The panel in core mode: a greeting bubble while there is no conversation; under 
 
 ## Build and test
 
-Package manager: pnpm 10.19.0 (`npx pnpm@10.19.0 ...`). The `@ds/*` packages are linked from `../MVPDS/packages/*`; build those first as needed.
+Package manager: pnpm 10.19.0 (`npx pnpm@10.19.0 ...`). The `@brewflocktechnologies-ui/*` packages come from GitHub Packages: put the scope's registry and your token in your **user-level** npm config, never in this repository.
+
+```
+@brewflocktechnologies-ui:registry=https://npm.pkg.github.com
+//npm.pkg.github.com/:_authToken=<a token with read:packages>
+```
+
+To rehearse against the local registry instead, set `NPM_CONFIG_USERCONFIG` to `release-sim/npmrc.local` of `platform-infra` (its README, "Rehearsing a release locally"). Until `0.1.0` is on GitHub Packages, `pnpm-lock.yaml` holds the rehearsal versions, so this is the only way to install; regenerate the lockfile once it is.
 
 ```
 npx pnpm@10.19.0 install          # after changing dependencies (centrifuge 5.8.0)
@@ -117,21 +130,31 @@ npx pnpm@10.19.0 typecheck        # tsc
 npx pnpm@10.19.0 exec vitest run  # unit tests (Vitest 3 + jsdom)
 npx pnpm@10.19.0 build            # dist/embed/v1: loader.js, panel.html, assets/*
 npx pnpm@10.19.0 exec size-limit  # loader and launcher chunk budgets (gzip)
+npx pnpm@10.19.0 test:e2e         # strict host CSP in Chromium, Firefox, WebKit (once: exec playwright install)
+```
+
+`test:e2e` needs the widget served and platform-core running, and skips itself otherwise; `CDN_ORIGIN`, `API_ORIGIN`, `HOST_ORIGIN` (an origin the widget site allows), `WIDGET_KEY` and `WIDGET_SYSTEM` point it elsewhere (see `e2e/csp.spec.ts`).
+
+## Deploying
+
+`scripts/deploy-cdn.sh <rclone-remote:bucket>` copies `dist/embed/v1` to the CDN bucket: hashed assets first (immutable: a changed file under an existing name fails the deploy), then `panel.html` and `loader.js`, then `PURGE_CMD` for those two. It never deletes, so old loaders keep working. `scripts/verify-cdn.sh <base-url> dist [cache-status-header]` checks the hostname against the build. The manual `deploy.yml` workflow runs both for `stage` or `production`; to roll back, run it with `ref` set to the previous commit.
+
+```
 ```
 
 The tests use `test/stubs/centrifuge.ts` in place of the real client (`vitest.config.ts`): no test opens a WebSocket. The live module is tested with a fake client.
 
-`dist/embed/v1` is served from "our origin" by `@ds/embed/server` (`createCanonicalResolver`, `embedFileHeaders`, `panelCsp`).
+On the CDN the panel's CSP is one response-header rule. `src/server.ts` (`createCanonicalResolver`, `embedFileHeaders`, `panelCsp`) is for serving `dist/embed/v1` from a Node server instead.
 
 ## Running it locally with the platform
 
-1. In the MVPDS clone (`../MVPDS`): `npx pnpm@10.16.0 install --filter "@ds/embed..." --filter "@ds/tokens..."`, then `npx pnpm@10.16.0 --filter @ds/tokens run build` (design-system tokens, served as `ds/default/...`).
+1. In `../platform-tenanthemes`: `npx pnpm@10.19.0 install && npx pnpm@10.19.0 build` (design-system files, served as `ds/...`).
 2. Here: `npx pnpm@10.19.0 install && npx pnpm@10.19.0 build`.
-3. In `INFRA/platform-infra`: `bash scripts/up-local.sh --all`, start platform-core and the BFF, `docker compose --profile chat-sim up -d` (this starts `widget-host`, which serves `dist/embed` and the tokens at <http://widget.platform.localhost>, and the test page host), then `node tests/chat-setup.mjs` for a demo tenant, workspace, inbox, widget site and agents.
+3. In `INFRA/platform-infra`: `bash scripts/up-local.sh --all`, start platform-core and the BFF, `docker compose --profile chat-sim up -d` (this starts `widget-host`, which serves `dist/embed` and those design-system files at <http://widget.platform.localhost>, and the test page host), then `node tests/chat-setup.mjs` for a demo tenant, workspace, inbox, widget site and agents.
 4. Open <http://chat-sim.platform.localhost/embed.html?key=KEY> with the site's widget key (the dashboard's Chat setup shows it with the tag to copy). The page's origin must be one of the site's allowed origins.
-5. `npx pnpm@10.19.0 test:live` runs the live end-to-end spec (`e2e/live.spec.ts`) in a real browser: a visitor chats through the widget, a stand-in agent (agent01, through the staff API) accepts and answers, a message is pushed within seconds, the agent closes, a second chat is ended by the visitor, and a page whose origin the site does not list is refused. It skips itself when the stack is not running. Not covered by it: the polling fallback when Centrifugo is stopped (checked by hand: the widget keeps receiving within seconds).
+5. `npx pnpm@10.19.0 test:live` runs the live end-to-end spec (`e2e/live.spec.ts`) in a real browser: a visitor chats through the widget, a stand-in agent (agent01, through the staff API) accepts and answers, a message is pushed within seconds, the agent closes, a second chat is ended by the visitor, and a page whose origin the site does not list is refused. It skips itself when the stack is not running; `CDN_ORIGIN` names the origin the test page loads the widget from. Not covered by it: the polling fallback when Centrifugo is stopped (checked by hand: the widget keeps receiving within seconds).
 
-Size budget: the launcher chunk is limited to 45 kB gzip (it was 35 kB in the MVPDS monorepo, where it measures about 33.5 kB). The bridge and client add about 3.6 kB; this standalone layout measured about 6 kB more than MVPDS before that, for a reason not found yet. Ticks, typing, the delivered cursor, the chime and the unread count brought it to 44.85 kB (size-limit counts a lazily imported chunk too, so the chime stays tiny and inline instead of lazy): little room is left.
+Size budget: the loader is limited to 15 kB and the launcher chunk to 45 kB gzip; they measure 5.65 kB and 38.59 kB. (While the design-system packages were linked from a sibling checkout the build held two copies of Lit, about 6 kB.) size-limit counts a lazily imported chunk too.
 
 ## Limits
 
