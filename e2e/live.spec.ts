@@ -96,7 +96,7 @@ test.beforeAll(async () => {
 test.afterAll(() => clearInterval(beat));
 
 test('a visitor chats with an agent through the real widget, live, and ends the chat', async ({ page }) => {
-  await page.goto(`${HOST}/embed.html?key=${encodeURIComponent(fixture.widgetKey)}`);
+  await page.goto(`${HOST}/embed.html?key=${encodeURIComponent(fixture.widgetKey)}&widget=${encodeURIComponent(WIDGET)}`);
   await page.locator('ds-chat-launcher').click();
   const panel = page.frameLocator('iframe');
   await panel.getByRole('button', { name: /Send us a message/ }).click();
@@ -152,7 +152,7 @@ test('a page whose origin the site does not list is refused and the panel says s
     expect(created.status).toBeLessThan(300);
     site = created.data;
   }
-  await page.goto(`${HOST}/embed.html?key=${encodeURIComponent(site!.publicKey)}`);
+  await page.goto(`${HOST}/embed.html?key=${encodeURIComponent(site!.publicKey)}&widget=${encodeURIComponent(WIDGET)}`);
   await page.locator('ds-chat-launcher').click();
   const panel = page.frameLocator('iframe');
   await panel.getByRole('button', { name: /Send us a message/ }).click();
@@ -160,7 +160,7 @@ test('a page whose origin the site does not list is refused and the panel says s
 });
 
 test('ticks and typing: the visitor sees delivered and seen, the agent typing, and the widget reports delivery and typing', async ({ page }) => {
-  await page.goto(`${HOST}/embed.html?key=${encodeURIComponent(fixture.widgetKey)}`);
+  await page.goto(`${HOST}/embed.html?key=${encodeURIComponent(fixture.widgetKey)}&widget=${encodeURIComponent(WIDGET)}`);
   await page.locator('ds-chat-launcher').click();
   const panel = page.frameLocator('iframe');
   await panel.getByRole('button', { name: /Send us a message/ }).click();
