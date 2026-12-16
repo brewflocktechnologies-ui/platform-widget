@@ -115,7 +115,9 @@ test('a visitor chats with an agent through the real widget, live, and ends the 
 
   // The visitor writes; the agent gets the offer, sees the text and answers
   await visitorSends(panel, 'Hello from the e2e visitor');
+  await expect(panel.getByText('Waiting for an agent')).toBeVisible({ timeout: 10_000 });
   const first = await acceptOffer();
+  await expect(panel.getByText('An agent has joined')).toBeVisible({ timeout: 10_000 });
   await expect.poll(() => customerMessages(first), { timeout: 10_000 }).toContain('Hello from the e2e visitor');
   await say(first, 'Hi, the agent is here');
   await expect(panel.getByText('Hi, the agent is here')).toBeVisible({ timeout: 10_000 });
@@ -130,6 +132,7 @@ test('a visitor chats with an agent through the real widget, live, and ends the 
   // The agent closes: the widget says the chat ended
   expect((await staff('POST', `/workspaces/${fixture.workspaceId}/conversations/${first}/close`)).status).toBe(200);
   await expect(panel.getByText('This chat has ended')).toBeVisible({ timeout: 10_000 });
+  await expect(panel.getByText('An agent has joined')).toBeHidden();
 
   // A new chat, ended by the visitor: core closes it
   await panel.getByRole('button', { name: /Start a new chat/ }).click();
