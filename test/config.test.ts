@@ -357,7 +357,7 @@ describe('chat window config (data-brand, data-welcome-*, …)', () => {
       placeholder: 'Ask away', attachments: 'false', emoji: 'false', sendIcon: 'arrow-up', poweredBy: 'Acme',
       poweredByLink: 'https://acme.example/about', welcomeClamp: '', maxLength: '500',
       welcomeLogo: 'https://acme.example/logo.svg', welcomeTeam: ' Sarah Chen | Omar Haddad |', welcomeTeamPhotos: 'https://acme.example/sarah.jpg',
-      quickReplies: 'Pricing | Talk to sales', typingIndicator: '', deliveryTicks: 'true', voiceCall: '', videoCall: 'true', prechat: '', postchat: 'true',
+      quickReplies: 'Pricing | Talk to sales', typingIndicator: '', deliveryTicks: 'true', sound: 'false', voiceCall: '', videoCall: 'true', prechat: '', postchat: 'true',
     };
     expect(chat(full)).toEqual({
       brand: 'Acme', agentName: 'Sarah', presence: 'online', expandable: false, transcript: false, endChat: true,
@@ -369,8 +369,16 @@ describe('chat window config (data-brand, data-welcome-*, …)', () => {
       placeholder: 'Ask away', attachments: false, emoji: false, sendIcon: 'arrow-up', poweredBy: 'Acme',
       poweredByLink: 'https://acme.example/about', welcomeClamp: true, maxLength: 500,
       welcomeLogo: 'https://acme.example/logo.svg', welcomeTeam: 'Sarah Chen|Omar Haddad', welcomeTeamPhotos: 'https://acme.example/sarah.jpg',
-      quickReplies: 'Pricing|Talk to sales', typingIndicator: true, deliveryTicks: true, voiceCall: true, videoCall: true, prechat: true, postchat: true,
+      quickReplies: 'Pricing|Talk to sales', typingIndicator: true, deliveryTicks: true, sound: false, voiceCall: true, videoCall: true, prechat: true, postchat: true,
     });
+  });
+
+  it('reads data-sound (default on) and the on-by-default typing and ticks', () => {
+    expect(chat({}).sound).toBe(true);
+    expect(chat({ sound: 'false' }).sound).toBe(false);
+    expect(chat({ sound: '' }).sound).toBe(true);
+    expect(chat({}).typingIndicator).toBe(true);
+    expect(chat({ deliveryTicks: 'false' }).deliveryTicks).toBe(false);
   });
 
   it('reads lists separated by |: no quick replies when empty, the built-in ones when absent', () => {
@@ -464,6 +472,7 @@ describe('chat window config (data-brand, data-welcome-*, …)', () => {
     [{ quickReplies: 'a|b|c|d|e' }, /more than 4 items/],
     [{ quickReplies: 'x'.repeat(CHAT_LABEL_MAX_LENGTH + 1) }, /data-quick-replies/],
     [{ typingIndicator: 'on' }, /data-typing-indicator/],
+    [{ sound: 'off' }, /data-sound/],
     [{ prechat: '1' }, /data-prechat/],
   ])('rejects %o', (dataset, error) => {
     expect(() => chat(dataset as DOMStringMap)).toThrow(error);
@@ -545,8 +554,9 @@ describe('widget attributes (the Studio snippet)', () => {
       welcomeTeam: 'Sarah Chen|Omar Haddad',
       welcomeTeamPhotos: 'https://acme.example/sarah.jpg',
       quickReplies: 'Pricing|Billing, invoices|Talk to sales',
-      typingIndicator: true,
-      deliveryTicks: true,
+      typingIndicator: false,
+      deliveryTicks: false,
+      sound: false,
       voiceCall: true,
       videoCall: true,
       prechat: true,
@@ -578,7 +588,7 @@ describe('widget attributes (the Studio snippet)', () => {
       expect.arrayContaining([
         'data-launcher-image', 'data-launcher-icon-fill', 'data-chatbar-image', 'data-badge-placement', 'data-badge-tone', 'data-badge-pulse',
         'data-greet-image', 'data-welcome-logo', 'data-welcome-team', 'data-welcome-team-photos', 'data-quick-replies',
-        'data-typing-indicator', 'data-delivery-ticks', 'data-voice-call', 'data-video-call', 'data-prechat', 'data-postchat',
+        'data-typing-indicator', 'data-delivery-ticks', 'data-sound', 'data-voice-call', 'data-video-call', 'data-prechat', 'data-postchat',
       ]),
     );
     expect(embedAttributes({ layout: { ...LAYOUT_DEFAULTS, trigger: 'chatbar' }, chat: CHAT_DEFAULTS })).toEqual([['data-trigger', 'chatbar']]);

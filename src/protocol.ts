@@ -33,7 +33,7 @@ export type LoaderMessage =
   | { type: 'layout'; compact: boolean } // compact: a phone-sized screen, where the panel fills it (no expand)
   // Core mode (the chat backend): the host page's widget makes every API call and tells the panel the outcome.
   | { type: 'chat-session'; status: ChatSessionStatus; reason?: ChatUnavailableReason; name?: string }
-  | { type: 'chat-state'; conversation: ChatConversationState }
+  | { type: 'chat-state'; conversation: ChatConversationState; id?: string } // id: the conversation's, to match its typing events
   | { type: 'chat-messages'; messages: ChatMessageView[] } // the full current list (the last `CHAT_MESSAGES_MAX`)
   | { type: 'chat-realtime'; token: string; endpoint: string; expiresAt: string }; // a connection token for the realtime service
 
@@ -49,7 +49,8 @@ export type PanelMessage =
   | { type: 'chat-end' } // the visitor ends the chat
   | { type: 'chat-refresh' } // a realtime push arrived: read the conversation now
   | { type: 'chat-realtime-request' } // the realtime client needs a fresh connection token
-  | { type: 'chat-live'; live: boolean }; // the realtime connection is up (polling can slow down) or down
+  | { type: 'chat-live'; live: boolean } // the realtime connection is up (polling can slow down) or down
+  | { type: 'chat-typing'; typing: boolean }; // the visitor started or stopped typing (the loader throttles what it sends to core)
 
 export const chatSessionStatuses = ['connecting', 'ready', 'unavailable'] as const;
 export type ChatSessionStatus = (typeof chatSessionStatuses)[number];
@@ -70,7 +71,12 @@ export interface ChatMessageView {
   at: number;
   pending?: boolean;
   failed?: boolean;
+  /** An own stored message: stored (one tick), received by the agent's device (two) or seen (two, accented). */
+  status?: ChatMessageStatus;
 }
+
+export const chatMessageStatuses = ['sent', 'delivered', 'seen'] as const;
+export type ChatMessageStatus = (typeof chatMessageStatuses)[number];
 
 /** The longest message list the loader sends (the most recent messages). */
 export const CHAT_MESSAGES_MAX = 200;
@@ -112,6 +118,7 @@ const messageFields: Record<keyof ChatMessageView, FieldCheck> = {
   at: isCount,
   pending: optional(isBool),
   failed: optional(isBool),
+  status: optional(oneOf(chatMessageStatuses)),
 };
 
 function hasFields(value: Record<string, unknown>, fields: Record<string, FieldCheck>): boolean {
@@ -134,7 +141,7 @@ const loaderSchema: Schema<LoaderMessage> = {
   'greet-message': { text: isGreetText },
   layout: { compact: (v) => typeof v === 'boolean' },
   'chat-session': { status: oneOf(chatSessionStatuses), reason: optional(oneOf(chatUnavailableReasons)), name: optional(isVisitorName) },
-  'chat-state': { conversation: oneOf(chatConversationStates) },
+  'chat-state': { conversation: oneOf(chatConversationStates), id: optional((v) => typeof v === 'string' && v.length > 0 && v.length <= 64) },
   'chat-messages': { messages: isMessageList },
   'chat-realtime': { token: isAuthToken, endpoint: isRealtimeEndpoint, expiresAt: isInstant },
 };
@@ -151,6 +158,7 @@ const panelSchema: Schema<PanelMessage> = {
   'chat-refresh': {},
   'chat-realtime-request': {},
   'chat-live': { live: isBool },
+  'chat-typing': { typing: isBool },
 };
 
 const ENVELOPE_KEYS = ['protocol', 'version', 'type'];

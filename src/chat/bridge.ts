@@ -10,8 +10,13 @@
  * - It keeps the one canonical message list: server messages by `seq`, own messages still being sent (optimistic,
  *   by `clientMessageId`) after them. A send is retried (3 attempts) with the SAME `clientMessageId`, so the server
  *   stores it once; after that it is marked failed.
- * - It reads the conversation every 3 s while the panel is open and the page visible, every 30 s while the panel's
- *   realtime connection is live (a push asks for a read right away), and never while the page is hidden.
+ * - It reads the conversation every 3 s while the panel is open and the page visible, every 15 s while the panel is
+ *   closed (after the first opening), every 30 s while the panel's realtime connection is live (a push asks for a
+ *   read right away), and never while the page is hidden or the conversation is closed.
+ * - A new agent message (never history, never the visitor's own) plays `sound` (at most one per 1.5 s) and, while the
+ *   panel is closed, counts on `onUnread`. Receipts: the visitor's own messages carry a `status` (sent, delivered,
+ *   seen) from the agent's cursors; the highest agent `seq` received goes to core's delivered cursor; the visitor's
+ *   typing goes to core, at most every 2 s, and stops after 4 s idle (best effort).
  * - The session is renewed at 80 % of its lifetime; a 401 `CHAT_SESSION_INVALID` starts a new session once and
  *   repeats the call. The token lives in `CoreClient`, in memory only.
  * - `dispose()` stops every timer and listener and revokes the session.
@@ -22,11 +27,17 @@ import { CoreError, type ChatConversation, type ChatMessage, type CoreClient } f
 
 export type ChatApi = Pick<
   CoreClient,
-  'bootstrap' | 'revoke' | 'realtimeToken' | 'conversations' | 'conversation' | 'createConversation' | 'messages' | 'sendMessage' | 'markRead' | 'close' | 'hasSession'
+  'bootstrap' | 'revoke' | 'realtimeToken' | 'conversations' | 'conversation' | 'createConversation' | 'messages' | 'sendMessage' | 'markRead' | 'markDelivered' | 'typing' | 'close' | 'hasSession'
 >;
 
 export const POLL_MS = 3000;
 export const POLL_LIVE_MS = 30_000;
+/** Reading while the panel is closed, without realtime. */
+export const POLL_CLOSED_MS = 15_000;
+export const TYPING_EVERY_MS = 2000;
+export const TYPING_IDLE_MS = 4000;
+export const DELIVERED_EVERY_MS = 2000;
+export const SOUND_EVERY_MS = 1500;
 export const SEND_ATTEMPTS = 3;
 /** The wait before the 2nd attempt; the 3rd waits twice as long. */
 export const RETRY_MS = 1000;
@@ -66,6 +77,10 @@ export interface BridgeOptions {
   /** Posts to the panel (the widget drops it while the panel is not ready; `panelReady()` re-posts everything). */
   post: (message: LoaderMessage) => void;
   isVisible?: () => boolean;
+  /** An agent message arrived (the host page plays the chime); at most one call per `SOUND_EVERY_MS`. */
+  sound?: () => void;
+  /** Agent messages that came in while the panel was closed (0: cleared). */
+  onUnread?: (count: number) => void;
 }
 
 export class ChatBridge {
@@ -96,6 +111,16 @@ export class ChatBridge {
   #chain: Promise<void> = Promise.resolve();
   #realtimeAsked = false;
   #lastMessages = '';
+  #unread = 0;
+  /** The highest agent `seq` already known when reading began, or announced since: only newer ones are news. */
+  #heardSeq = 0;
+  #soundAt = -SOUND_EVERY_MS;
+  #deliveredSeq = 0;
+  #deliveredAt = -DELIVERED_EVERY_MS;
+  #deliveredTimer: ReturnType<typeof setTimeout> | undefined;
+  #typingSent = false;
+  #typingAt = 0;
+  #typingTimer: ReturnType<typeof setTimeout> | undefined;
   #lastState = '';
 
   constructor(options: BridgeOptions) {
@@ -110,9 +135,11 @@ export class ChatBridge {
     if (this.#disposed) return;
     this.#open = open;
     if (!open) {
-      clearTimeout(this.#pollTimer);
+      this.typing(false);
+      this.#schedulePoll(); // slower, but it goes on
       return;
     }
+    this.#setUnread(0);
     if (this.#phase === 'idle' || this.#phase === 'unavailable') void this.#connect();
     else if (this.#phase === 'ready') {
       void this.#pollNow();
@@ -131,6 +158,7 @@ export class ChatBridge {
 
   send(text: string, clientMessageId: string): void {
     if (this.#disposed || this.#pending.some((p) => p.id === clientMessageId)) return;
+    this.typing(false);
     if (this.#conversation?.lifecycle === 'CLOSED') this.#forgetConversation(true); // a new chat after a closed one
     this.#pending.push({ id: clientMessageId, text, at: Date.now(), failed: false });
     this.#postMessages();
@@ -165,6 +193,20 @@ export class ChatBridge {
     this.#schedulePoll();
   }
 
+  /** The visitor is typing (or stopped): core hears it at most every 2 s, and `false` after 4 s without news. Best effort. */
+  typing(on: boolean): void {
+    const id = this.#conversation?.id;
+    if (!id || this.#disposed || this.#phase !== 'ready' || this.#conversation?.lifecycle !== 'OPEN') return;
+    clearTimeout(this.#typingTimer);
+    if (on) {
+      this.#typingTimer = setTimeout(() => this.typing(false), TYPING_IDLE_MS);
+      if (this.#typingSent && Date.now() - this.#typingAt < TYPING_EVERY_MS) return;
+    } else if (!this.#typingSent) return;
+    this.#typingSent = on;
+    this.#typingAt = Date.now();
+    this.#options.api.typing(id, on).catch(() => {});
+  }
+
   /** The panel's realtime client needs a fresh connection token. */
   realtimeRequested(): void {
     void this.#sendRealtime(true);
@@ -176,6 +218,8 @@ export class ChatBridge {
     document.removeEventListener('visibilitychange', this.#onVisibility);
     clearTimeout(this.#pollTimer);
     clearTimeout(this.#renewTimer);
+    clearTimeout(this.#typingTimer);
+    clearTimeout(this.#deliveredTimer);
     for (const timer of this.#sleeping) clearTimeout(timer);
     this.#sleeping.clear();
     if (this.#options.api.hasSession) void this.#options.api.revoke().catch(() => {});
@@ -293,9 +337,11 @@ export class ChatBridge {
     this.#forgetConversation();
     this.#conversation = open;
     await this.#loadMessages(open.id);
+    this.#heardSeq = this.#agentTop(); // history: no chime, no badge
     this.#postState();
     this.#postMessages();
     await this.#markRead(open.id).catch(() => {});
+    this.#markDelivered();
   }
 
   /** No conversation: the next send opens one. Own messages still being sent stay, unless `dropPending` (a new chat). */
@@ -303,8 +349,12 @@ export class ChatBridge {
     this.#conversation = undefined;
     this.#server.clear();
     if (dropPending) this.#pending = [];
-    this.#lastSeq = 0;
-    this.#readSeq = 0;
+    this.#lastSeq = this.#readSeq = this.#heardSeq = this.#deliveredSeq = 0;
+    clearTimeout(this.#typingTimer);
+    clearTimeout(this.#deliveredTimer);
+    this.#deliveredTimer = undefined;
+    this.#typingSent = false;
+    this.#setUnread(0);
     this.#postState();
     this.#postMessages();
   }
@@ -338,9 +388,62 @@ export class ChatBridge {
   #view(): ChatMessageView[] {
     const stored = [...this.#server.values()]
       .sort((a, b) => a.seq - b.seq)
-      .map((m): ChatMessageView => ({ id: m.id, seq: m.seq, sender: m.sender === 'CUSTOMER' ? 'own' : 'other', text: m.body, at: m.at }));
+      .map((m): ChatMessageView => ({ id: m.id, seq: m.seq, sender: m.sender === 'CUSTOMER' ? 'own' : 'other', text: m.body, at: m.at, ...(m.sender === 'CUSTOMER' ? { status: this.#statusOf(m.seq) } : {}) }));
     const pending = this.#pending.map((p): ChatMessageView => ({ id: p.id, seq: 0, sender: 'own', text: p.text, at: p.at, ...(p.failed ? { failed: true } : { pending: true }) }));
     return [...stored, ...pending].slice(-CHAT_MESSAGES_MAX);
+  }
+
+  /** What the agent's cursors say of an own message. */
+  #statusOf(seq: number): ChatMessageView['status'] {
+    const { peerLastReadSeq = 0, peerLastDeliveredSeq = 0 } = this.#conversation ?? {};
+    return seq <= peerLastReadSeq ? 'seen' : seq <= peerLastDeliveredSeq ? 'delivered' : 'sent';
+  }
+
+  #agentTop(): number {
+    let top = 0;
+    for (const m of this.#server.values()) if (m.sender === 'AGENT') top = Math.max(top, m.seq);
+    return top;
+  }
+
+  #setUnread(count: number): void {
+    if (count === this.#unread) return;
+    this.#unread = count;
+    this.#options.onUnread?.(count);
+  }
+
+  /** Agent messages newer than what was heard: the chime, and the badge while the panel is closed. */
+  #announce(): void {
+    const top = this.#agentTop();
+    const fresh = [...this.#server.values()].filter((m) => m.sender === 'AGENT' && m.seq > this.#heardSeq).length;
+    this.#heardSeq = Math.max(this.#heardSeq, top);
+    if (!fresh) return;
+    if (!this.#open) this.#setUnread(this.#unread + fresh);
+    if (Date.now() - this.#soundAt >= SOUND_EVERY_MS) {
+      this.#soundAt = Date.now();
+      this.#options.sound?.();
+    }
+  }
+
+  /** Tells core the highest agent message this page has received (never twice the same, at most every 2 s; a read counts too). */
+  #markDelivered(): void {
+    const id = this.#conversation?.id;
+    const seq = this.#agentTop();
+    if (!id || this.#disposed || seq <= Math.max(this.#deliveredSeq, this.#readSeq)) return;
+    const wait = this.#deliveredAt + DELIVERED_EVERY_MS - Date.now();
+    if (wait > 0) {
+      this.#deliveredTimer ??= setTimeout(() => {
+        this.#deliveredTimer = undefined;
+        this.#markDelivered();
+      }, wait);
+      return;
+    }
+    const before = this.#deliveredSeq;
+    this.#deliveredSeq = seq;
+    this.#deliveredAt = Date.now();
+    this.#options.api.markDelivered(id, seq).catch((error) => {
+      // No answer or a server error: try again with the next read. Core refusing (422, ...) is final for this value.
+      if (!(error instanceof CoreError) || !error.status || error.status >= 500) this.#deliveredSeq = Math.min(this.#deliveredSeq, before);
+    });
   }
 
   // ---- reading ----
@@ -356,8 +459,8 @@ export class ChatBridge {
 
   #schedulePoll(): void {
     clearTimeout(this.#pollTimer);
-    if (!this.#open || !this.#active) return;
-    this.#pollTimer = setTimeout(() => void this.#pollNow(), this.#live ? POLL_LIVE_MS : POLL_MS);
+    if (!this.#active) return;
+    this.#pollTimer = setTimeout(() => void this.#pollNow(), this.#live ? POLL_LIVE_MS : this.#open ? POLL_MS : POLL_CLOSED_MS);
   }
 
   /** One read at a time; a call during a read causes one more after it. */
@@ -387,9 +490,14 @@ export class ChatBridge {
       this.#conversation = fresh;
       if (fresh.lastMessageSeq > this.#lastSeq) await this.#loadMessages(before.id);
       if (this.#conversation?.id !== before.id) return;
+      this.#announce();
       this.#postState();
       this.#postMessages();
-      await this.#markRead(before.id);
+      try {
+        await this.#markRead(before.id);
+      } finally {
+        this.#markDelivered();
+      }
     } catch (error) {
       if (is(error, 'CHAT_NOT_FOUND') && this.#conversation?.id === before.id) this.#forgetConversation();
       // Anything else: the next read tries again.
@@ -514,9 +622,11 @@ export class ChatBridge {
 
   #postState(force = false): void {
     const conversation = this.#conversationState();
-    if (!force && conversation === this.#lastState) return;
-    this.#lastState = conversation;
-    this.#post({ type: 'chat-state', conversation });
+    const id = this.#conversation?.id;
+    const key = `${conversation}:${id}`;
+    if (!force && key === this.#lastState) return;
+    this.#lastState = key;
+    this.#post({ type: 'chat-state', conversation, ...(id && id.length <= 64 ? { id } : {}) });
   }
 
   #postMessages(force = false): void {

@@ -966,3 +966,125 @@ describe('core mode (the chat backend)', () => {
     expect(postedTo(panel).filter((m) => m?.type === 'close')).toHaveLength(2);
   });
 });
+
+describe('ticks and typing in core mode', () => {
+  const message = (id: string, sender: 'own' | 'other', seq: number, extra: Record<string, unknown> = {}) => ({ id, seq, sender, text: id, at: 1_700_000_000_000, ...extra });
+  const startCore = (query: Record<string, string> = {}) => startPanel({ query: { core: '1', ...query } });
+  const withMessages = (panel: Panel, messages: ReturnType<typeof message>[]) => fromHost(panel, { type: 'chat-messages', messages } as LoaderMessage);
+  const typingPosts = (panel: Panel) => postedTo(panel).filter((m) => m?.type === 'chat-typing');
+  const indicator = () => $('ds-typing-indicator');
+
+  async function chatting(query: Record<string, string> = {}) {
+    const { Centrifuge } = (await import('centrifuge')) as unknown as typeof import('./stubs/centrifuge');
+    Centrifuge.created.length = 0;
+    const panel = await startCore(query);
+    await fromHost(panel, { type: 'chat-session', status: 'ready' });
+    await fire('ds-welcome-card', 'ds-start');
+    await fromHost(panel, { type: 'chat-state', conversation: 'with-agent', id: 'conv-1' });
+    await fromHost(panel, { type: 'chat-realtime', token: 'rt.token', endpoint: 'ws://realtime.platform.localhost/connection/websocket', expiresAt: '2026-12-16T10:05:00Z' });
+    await vi.waitFor(() => expect(Centrifuge.created).toHaveLength(1));
+    const push = (data: unknown) => Centrifuge.created[0].client.emit('publication', { channel: 'c', data });
+    return { panel, push };
+  }
+
+  const ticks = () => [...document.querySelectorAll('ds-message-bubble[sender="own"]')].map((b) => [b.getAttribute('delivery'), b.getAttribute('delivery-label')]);
+
+  it('shows the ticks of own messages: sending while pending, sent, delivered, and seen (read, spoken as Seen)', async () => {
+    const panel = await startCore();
+    await fromHost(panel, { type: 'chat-session', status: 'ready' });
+    await fire('ds-welcome-card', 'ds-start');
+    await withMessages(panel, [
+      message('a', 'own', 1, { status: 'seen' }),
+      message('b', 'own', 2, { status: 'delivered' }),
+      message('c', 'own', 3, { status: 'sent' }),
+      message('d', 'own', 0, { pending: true }),
+      message('e', 'other', 4),
+    ]);
+    expect(ticks()).toEqual([['read', 'Seen'], ['delivered', null], ['sent', null], ['sending', null]]);
+    expect(document.querySelector('ds-message-bubble[sender="other"]')!.hasAttribute('delivery')).toBe(false);
+  });
+
+  it('shows no ticks when data-delivery-ticks is off', async () => {
+    const panel = await startCore({ deliveryTicks: 'false' });
+    await fromHost(panel, { type: 'chat-session', status: 'ready' });
+    await fire('ds-welcome-card', 'ds-start');
+    await withMessages(panel, [message('a', 'own', 1, { status: 'seen' })]);
+    expect(ticks()).toEqual([[null, null]]);
+  });
+
+  it('shows the typing indicator, named for the agent, when the agent types in this conversation, and hides it on typing:false', async () => {
+    const { push } = await chatting({ agentName: 'Grace' });
+    expect(indicator()).toBeNull();
+    push({ eventId: 'e1', type: 'typing', conversationId: 'conv-1', typing: true });
+    expect(indicator()!.getAttribute('label')).toBe('Grace is typing…');
+    push({ eventId: 'e2', type: 'typing', conversationId: 'conv-1', typing: false });
+    expect(indicator()).toBeNull();
+  });
+
+  it('ignores typing in another conversation', async () => {
+    const { push } = await chatting();
+    push({ eventId: 'e1', type: 'typing', conversationId: 'conv-other', typing: true });
+    expect(indicator()).toBeNull();
+  });
+
+  it('ignores typing when the setting is off', async () => {
+    const { push } = await chatting({ typingIndicator: 'false' });
+    push({ eventId: 'e1', type: 'typing', conversationId: 'conv-1', typing: true });
+    expect(indicator()).toBeNull();
+  });
+
+  it('drops the indicator after 6 s without a fresh typing:true, and a fresh one keeps it', async () => {
+    const { push } = await chatting();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      push({ type: 'typing', conversationId: 'conv-1', typing: true });
+      vi.advanceTimersByTime(6000 - 1000);
+      push({ type: 'typing', conversationId: 'conv-1', typing: true });
+      vi.advanceTimersByTime(6000 - 1);
+      expect(indicator()).not.toBeNull();
+      vi.advanceTimersByTime(1);
+      expect(indicator()).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('hides the indicator when an agent message arrives, and not for the visitor’s own', async () => {
+    const { panel, push } = await chatting();
+    await withMessages(panel, [message('a', 'other', 1)]);
+    push({ type: 'typing', conversationId: 'conv-1', typing: true });
+    await withMessages(panel, [message('a', 'other', 1), message('b', 'own', 2, { status: 'sent' })]);
+    expect(indicator()).not.toBeNull();
+    await withMessages(panel, [message('a', 'other', 1), message('b', 'own', 2), message('c', 'other', 3)]);
+    expect(indicator()).toBeNull();
+  });
+
+  it('routes a typing push to the indicator and not to a read; a receipt push asks for a read', async () => {
+    const { panel, push } = await chatting();
+    const refreshes = () => postedTo(panel).filter((m) => m?.type === 'chat-refresh').length;
+    const before = refreshes();
+    push({ type: 'typing', conversationId: 'conv-1', typing: true });
+    expect(refreshes()).toBe(before);
+    push({ type: 'receipt.updated', conversationId: 'conv-1', seq: 2, kind: 'read' });
+    expect(refreshes()).toBe(before + 1);
+  });
+
+  it('tells the loader when the visitor types (on each edit) and when the draft is empty again, and when the message is sent', async () => {
+    const { panel } = await chatting();
+    await fire('ds-chat-composer', 'ds-draft-change', { text: 'H' });
+    await fire('ds-chat-composer', 'ds-draft-change', { text: 'Hi' });
+    expect(typingPosts(panel)).toEqual([{ type: 'chat-typing', typing: true }, { type: 'chat-typing', typing: true }]);
+    await fire('ds-chat-composer', 'ds-draft-change', { text: '  ' });
+    await fire('ds-chat-composer', 'ds-draft-change', { text: '' });
+    expect(typingPosts(panel).map((m) => m!.typing)).toEqual([true, true, false]);
+    await fire('ds-chat-composer', 'ds-draft-change', { text: 'Again' });
+    await fire('ds-chat-composer', 'ds-send', { text: 'Again' });
+    expect(typingPosts(panel).map((m) => m!.typing)).toEqual([true, true, false, true, false]);
+  });
+
+  it('tells the loader nothing about typing when the setting is off', async () => {
+    const { panel } = await chatting({ typingIndicator: 'false' });
+    await fire('ds-chat-composer', 'ds-draft-change', { text: 'Hi' });
+    expect(typingPosts(panel)).toEqual([]);
+  });
+});

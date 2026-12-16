@@ -91,6 +91,12 @@ test.beforeAll(async () => {
   fixture = JSON.parse(readFileSync(resolve(INFRA_TESTS, 'chat-setup.local.json'), 'utf8'));
   bearer = await helper.token('agent01');
   adminToken = () => helper.token('admin');
+  // Chats left open or waiting by an earlier run would take offers and the agent's capacity: the supervisor closes them
+  const admin = await helper.token('admin');
+  const left = await call('GET', `/api/v1/chat/workspaces/${fixture.workspaceId}/conversations?lifecycle=OPEN&limit=100`, { bearer: admin, tenant: fixture.tenantId });
+  for (const c of (left.data?.items ?? []) as Json[]) {
+    await call('POST', `/api/v1/chat/workspaces/${fixture.workspaceId}/conversations/${c.id}/close`, { bearer: admin, tenant: fixture.tenantId });
+  }
   // Available, with a live session, so that offers reach the agent
   expect((await staff('PUT', '/agents/me/status', { status: 'AVAILABLE' })).status).toBe(200);
   const session = randomUUID();
@@ -160,4 +166,41 @@ test('a page whose origin the site does not list is refused and the panel says s
   const panel = page.frameLocator('iframe');
   await panel.getByRole('button', { name: /Send us a message/ }).click();
   await expect(panel.getByText(/not available from this site/i)).toBeVisible({ timeout: 10_000 });
+});
+
+test('ticks and typing: the visitor sees delivered and seen, the agent typing, and the widget reports delivery and typing', async ({ page }) => {
+  await page.goto(`${HOST}/embed.html?key=${encodeURIComponent(fixture.widgetKey)}`);
+  await page.locator('ds-chat-launcher').click();
+  const panel = page.frameLocator('iframe');
+  await panel.getByRole('button', { name: /Send us a message/ }).click();
+
+  // The visitor typing is reported by the host page (not the panel) to core
+  const typing = page.waitForRequest((r) => /\/widget\/conversations\/[^/]+\/typing$/.test(r.url()) || /\/typing$/.test(r.url()), { timeout: 3000 }).catch(() => undefined);
+  await panel.getByRole('textbox').pressSequentially('hel', { delay: 50 });
+  // No conversation yet: typing is only sent once there is one, so send the first message
+  await panel.getByRole('textbox').press('Enter');
+  const conversation = await acceptOffer();
+  await typing;
+
+  // The visitor's message is stored: one tick ("Sent") until the agent's side moves its cursors
+  await expect(panel.getByText('Sent', { exact: true })).toBeVisible({ timeout: 10_000 });
+  const cursor = `/workspaces/${fixture.workspaceId}/conversations/${conversation}`;
+  const seq = (await staff('GET', cursor)).data.lastMessageSeq as number;
+  expect((await staff('PUT', `${cursor}/delivered-cursor`, { lastDeliveredSeq: seq })).status).toBe(200);
+  await expect(panel.getByText('Delivered', { exact: true })).toBeVisible({ timeout: 10_000 });
+  expect((await staff('PUT', `${cursor}/read-cursor`, { lastReadSeq: seq })).status).toBe(200);
+  await expect(panel.getByText('Seen', { exact: true })).toBeVisible({ timeout: 10_000 });
+
+  // The agent typing shows, and goes away
+  expect((await staff('POST', `${cursor}/typing`, { typing: true })).status).toBe(204);
+  await expect(panel.getByText(/is typing/i)).toBeVisible({ timeout: 5000 });
+  expect((await staff('POST', `${cursor}/typing`, { typing: false })).status).toBe(204);
+  await expect(panel.getByText(/is typing/i)).toBeHidden({ timeout: 5000 });
+
+  // An agent message: the widget reports it (a read counts as delivered when the panel is open) and the agent can see it
+  const reported = page.waitForRequest((r) => /(delivered|read)-cursor$/.test(r.url()), { timeout: 10_000 });
+  const sent = await say(conversation, 'Ticks please');
+  await reported;
+  await expect.poll(async () => (await staff('GET', cursor)).data.peerLastDeliveredSeq, { timeout: 10_000 }).toBe(sent.data.seq);
+  await staff('POST', `${cursor}/close`);
 });

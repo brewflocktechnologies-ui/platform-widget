@@ -3,7 +3,7 @@
  * fake timers. What the panel would receive is read from the `post` callback.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ChatBridge, POLL_LIVE_MS, POLL_MS, reasonOf, RENEW_SHARE, RETRY_MS, SEND_ATTEMPTS, type ChatApi } from '../src/chat/bridge';
+import { ChatBridge, DELIVERED_EVERY_MS, POLL_CLOSED_MS, POLL_LIVE_MS, POLL_MS, reasonOf, RENEW_SHARE, RETRY_MS, SEND_ATTEMPTS, SOUND_EVERY_MS, TYPING_EVERY_MS, TYPING_IDLE_MS, type ChatApi } from '../src/chat/bridge';
 import { CoreError, type ChatConversation, type ChatMessage, type ChatMessagePage, type ChatSession } from '../src/chat/client';
 import type { ChatMessageView, LoaderMessage } from '../src/protocol';
 
@@ -21,6 +21,10 @@ class FakeCore implements ChatApi {
   /** Does the server take a Keycloak token? */
   acceptsBearer = true;
   readCursor = 0;
+  deliveredCursor = 0;
+  /** The agent side's cursors, as the conversation reports them. */
+  peer = { read: 0, delivered: 0 };
+  typed: boolean[] = [];
   realtime = { token: 'rt.token', endpoint: 'ws://realtime.platform.localhost/connection/websocket', expiresAt: '2026-12-16T10:05:00Z' };
   readonly #failures = new Map<string, unknown[]>();
 
@@ -40,7 +44,7 @@ class FakeCore implements ChatApi {
 
   /** A conversation that already exists (the contact's), with `texts` from the agent. */
   seed(texts: string[] = [], handlingState = 'HUMAN_ACTIVE'): void {
-    this.thread = { id: 'conv-1', lifecycle: 'OPEN', handlingState, lastMessageSeq: 0 };
+    this.thread = { id: 'conv-1', lifecycle: 'OPEN', handlingState, lastMessageSeq: 0, peerLastReadSeq: 0, peerLastDeliveredSeq: 0 };
     this.texts = [];
     for (const text of texts) this.say(text);
   }
@@ -76,13 +80,13 @@ class FakeCore implements ChatApi {
 
   async conversation(id: string): Promise<ChatConversation> {
     this.#enter('conversation', id);
-    return { ...this.thread! };
+    return { ...this.thread!, peerLastReadSeq: this.peer.read, peerLastDeliveredSeq: this.peer.delivered };
   }
 
   async createConversation(clientMessageId: string, body: string): Promise<ChatConversation> {
     this.#enter('createConversation', clientMessageId, body);
     if (!this.texts.some((m) => m.clientMessageId === clientMessageId)) {
-      this.thread = { id: 'conv-1', lifecycle: 'OPEN', handlingState: 'QUEUED', lastMessageSeq: 0 };
+      this.thread = { id: 'conv-1', lifecycle: 'OPEN', handlingState: 'QUEUED', lastMessageSeq: 0, peerLastReadSeq: 0, peerLastDeliveredSeq: 0 };
       this.texts = [];
       this.say(body, 'CUSTOMER', clientMessageId);
     }
@@ -104,6 +108,16 @@ class FakeCore implements ChatApi {
   async markRead(id: string, lastReadSeq: number): Promise<void> {
     this.#enter('markRead', id, lastReadSeq);
     this.readCursor = lastReadSeq;
+  }
+
+  async markDelivered(id: string, lastDeliveredSeq: number): Promise<void> {
+    this.#enter('markDelivered', id, lastDeliveredSeq);
+    this.deliveredCursor = lastDeliveredSeq;
+  }
+
+  async typing(id: string, typing: boolean): Promise<void> {
+    this.#enter('typing', id, typing);
+    this.typed.push(typing);
   }
 
   async close(id: string): Promise<ChatConversation> {
@@ -473,12 +487,12 @@ describe('reading the conversation', () => {
     expect(core.calls('conversation')).toHaveLength(reads);
   });
 
-  it('does not read while the panel is closed, and catches up when it opens again', async () => {
+  it('reads only slowly while the panel is closed, and catches up at once when it opens again', async () => {
     core.seed(['Hi']);
     const b = await openAndReady();
     b.setOpen(false);
     const reads = core.calls('conversation').length;
-    await advance(POLL_MS * 5);
+    await advance(POLL_MS * 4);
     expect(core.calls('conversation')).toHaveLength(reads);
     core.say('While you were away');
     b.setOpen(true);
@@ -788,5 +802,326 @@ describe('stopping', () => {
     await advance(POLL_MS * 5);
     expect(core.calls('conversations')).toEqual([]);
     expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+const statuses = () => (ofType('chat-messages').at(-1)?.messages ?? []).map((m) => (m.pending ? 'pending' : (m.status ?? '-')));
+
+describe('ticks', () => {
+  it('gives own stored messages sent, delivered or seen from the agent’s cursors, and none to the agent’s', async () => {
+    core.seed(['Hi']);
+    const b = await openAndReady();
+    b.send('One', ID_A);
+    await settle();
+    b.send('Two', ID_B);
+    await settle();
+    expect(statuses()).toEqual(['-', 'sent', 'sent']);
+    core.peer = { read: 0, delivered: 2 };
+    b.refresh();
+    await settle();
+    expect(statuses()).toEqual(['-', 'delivered', 'sent']);
+    core.peer = { read: 2, delivered: 2 };
+    b.refresh();
+    await settle();
+    expect(statuses()).toEqual(['-', 'seen', 'sent']);
+    core.peer = { read: 3, delivered: 0 }; // a read counts as delivered, whatever the other cursor says
+    b.refresh();
+    await settle();
+    expect(statuses()).toEqual(['-', 'seen', 'seen']);
+  });
+
+  it('shows a message still being sent as pending, without a status', async () => {
+    core.seed(['Hi']);
+    const b = await openAndReady();
+    core.fail('sendMessage', new CoreError(0), 1);
+    b.send('Wait', ID_A);
+    expect(statuses()).toEqual(['-', 'pending']);
+    await settle();
+  });
+});
+
+describe('the delivered cursor', () => {
+  it('sends the highest agent seq once, never the same value twice, and never for the visitor’s own messages', async () => {
+    core.seed(['Hi', 'Hello']);
+    const b = await openAndReady();
+    await settle();
+    // The panel is open: the read cursor (2) covers it, which core counts as delivered.
+    expect(core.calls('markDelivered')).toEqual([]);
+    b.setOpen(false);
+    core.say('Third');
+    b.refresh();
+    await settle();
+    expect(core.calls('markDelivered').map((a) => a[1])).toEqual([3]);
+    b.refresh();
+    await advance(POLL_CLOSED_MS);
+    expect(core.calls('markDelivered')).toHaveLength(1);
+    core.say('mine', 'CUSTOMER');
+    b.refresh();
+    await settle();
+    expect(core.calls('markDelivered')).toHaveLength(1);
+  });
+
+  it('is throttled: a quick second message waits for the window, and only the latest value is sent', async () => {
+    core.seed(['Hi']);
+    const b = await openAndReady();
+    b.setOpen(false);
+    core.say('A');
+    b.refresh();
+    await settle();
+    core.say('B');
+    b.refresh();
+    await settle();
+    core.say('C');
+    b.refresh();
+    await settle();
+    expect(core.calls('markDelivered').map((a) => a[1])).toEqual([2]);
+    await advance(DELIVERED_EVERY_MS);
+    expect(core.calls('markDelivered').map((a) => a[1])).toEqual([2, 4]);
+  });
+
+  it('tries the same value again after a failed call that was no refusal', async () => {
+    core.seed(['Hi']);
+    const b = await openAndReady();
+    b.setOpen(false);
+    core.fail('markDelivered', new CoreError(0));
+    core.say('A');
+    b.refresh();
+    await settle();
+    await advance(DELIVERED_EVERY_MS);
+    b.refresh();
+    await settle();
+    expect(core.calls('markDelivered').map((a) => a[1])).toEqual([2, 2]);
+  });
+
+  it('does not try a refused value again (422)', async () => {
+    core.seed(['Hi']);
+    const b = await openAndReady();
+    b.setOpen(false);
+    core.fail('markDelivered', new CoreError(422, 'CHAT_CURSOR_OUT_OF_RANGE'));
+    core.say('A');
+    b.refresh();
+    await settle();
+    await advance(DELIVERED_EVERY_MS);
+    b.refresh();
+    await settle();
+    expect(core.calls('markDelivered')).toHaveLength(1);
+  });
+});
+
+describe('the visitor typing', () => {
+  const open = async () => {
+    core.seed(['Hi']);
+    return openAndReady();
+  };
+
+  it('tells core at most every 2 s while typing, and false after 4 s idle', async () => {
+    const b = await open();
+    b.typing(true);
+    b.typing(true);
+    await advance(1000);
+    b.typing(true);
+    expect(core.typed).toEqual([true]);
+    await advance(1000);
+    b.typing(true);
+    expect(core.typed).toEqual([true, true]);
+    await advance(TYPING_IDLE_MS - 1);
+    expect(core.typed).toEqual([true, true]);
+    await advance(1);
+    expect(core.typed).toEqual([true, true, false]);
+    await advance(TYPING_IDLE_MS * 3);
+    expect(core.typed).toEqual([true, true, false]);
+  });
+
+  it('says false when the message is sent, and when the panel closes, but not when it never said true', async () => {
+    const b = await open();
+    b.typing(false);
+    expect(core.typed).toEqual([]);
+    b.typing(true);
+    b.send('Done', ID_A);
+    await settle();
+    expect(core.typed).toEqual([true, false]);
+    b.typing(true);
+    b.setOpen(false);
+    expect(core.typed).toEqual([true, false, true, false]);
+  });
+
+  it('sends nothing without a conversation, before the session is ready, or after dispose', async () => {
+    const b = make();
+    b.typing(true);
+    b.setOpen(true);
+    b.panelReady();
+    await settle();
+    b.typing(true); // ready, but no conversation yet
+    expect(core.typed).toEqual([]);
+    core.seed(['x']);
+    const c = await open();
+    c.dispose();
+    c.typing(true);
+    expect(core.typed).toEqual([]);
+  });
+
+  it('ignores a failing call', async () => {
+    const b = await open();
+    core.fail('typing', new CoreError(500), 2);
+    b.typing(true);
+    await advance(TYPING_EVERY_MS);
+    b.typing(true);
+    await settle();
+    expect(core.calls('typing')).toHaveLength(2);
+    expect(posted.at(-1)).toBeDefined();
+  });
+
+  it('sends the conversation id with chat-state', async () => {
+    await open();
+    expect(ofType('chat-state').at(-1)).toEqual({ type: 'chat-state', conversation: 'with-agent', id: 'conv-1' });
+  });
+});
+
+describe('sound and the unread badge', () => {
+  let chimes: number;
+  let unread: number[];
+  const listen = (): ChatBridge => {
+    chimes = 0;
+    unread = [];
+    bridge = new ChatBridge({
+      api: core,
+      getToken: async () => undefined,
+      post: (m) => posted.push(m),
+      isVisible: () => visible,
+      sound: () => void chimes++,
+      onUnread: (n) => unread.push(n),
+    });
+    return bridge;
+  };
+
+  it('is silent for the history loaded on open, and for the visitor’s own messages', async () => {
+    core.seed(['Old 1', 'Old 2']);
+    const b = listen();
+    await openAndReady(b);
+    b.send('Mine', ID_A);
+    await settle();
+    expect(chimes).toBe(0);
+    expect(unread).toEqual([]);
+  });
+
+  it('chimes once for each new agent message, open or closed, and never twice for the same one', async () => {
+    core.seed(['Old']);
+    const b = listen();
+    await openAndReady(b);
+    core.say('News');
+    b.refresh();
+    await settle();
+    expect(chimes).toBe(1);
+    b.refresh();
+    await settle();
+    expect(chimes).toBe(1);
+    b.setOpen(false);
+    await advance(SOUND_EVERY_MS);
+    core.say('More');
+    b.refresh();
+    await settle();
+    expect(chimes).toBe(2);
+  });
+
+  it('chimes at most once per 1.5 s, however many arrive', async () => {
+    core.seed(['Old']);
+    const b = listen();
+    await openAndReady(b);
+    core.say('A');
+    b.refresh();
+    await settle();
+    await advance(500);
+    core.say('B');
+    core.say('C');
+    b.refresh();
+    await settle();
+    expect(chimes).toBe(1);
+    await advance(SOUND_EVERY_MS);
+    core.say('D');
+    b.refresh();
+    await settle();
+    expect(chimes).toBe(2);
+  });
+
+  it('counts the agent’s messages while the panel is closed, and clears the count when it opens', async () => {
+    core.seed(['Old']);
+    const b = listen();
+    await openAndReady(b);
+    core.say('While open');
+    b.refresh();
+    await settle();
+    expect(unread).toEqual([]);
+    b.setOpen(false);
+    core.say('One');
+    b.refresh();
+    await settle();
+    core.say('Two');
+    core.say('Three');
+    b.refresh();
+    await settle();
+    expect(unread).toEqual([1, 3]);
+    b.setOpen(true);
+    expect(unread).toEqual([1, 3, 0]);
+  });
+
+  it('takes the first agent message of a new conversation as news', async () => {
+    const b = listen();
+    await openAndReady(b);
+    b.send('Hello', ID_A);
+    await settle();
+    expect(chimes).toBe(0);
+    core.say('Hi, I am here');
+    b.setOpen(false);
+    b.refresh();
+    await settle();
+    expect(chimes).toBe(1);
+    expect(unread).toEqual([1]);
+  });
+});
+
+describe('reading while the panel is closed', () => {
+  it(`reads every ${POLL_CLOSED_MS / 1000} s, and a push reads at once`, async () => {
+    core.seed(['Hi']);
+    const b = await openAndReady();
+    b.setOpen(false);
+    const reads = () => core.calls('conversation').length;
+    const before = reads();
+    await advance(POLL_CLOSED_MS - 1);
+    expect(reads()).toBe(before);
+    await advance(1);
+    expect(reads()).toBe(before + 1);
+    b.setLive(true);
+    b.refresh();
+    await settle();
+    expect(reads()).toBe(before + 2);
+    await advance(POLL_CLOSED_MS * 1.5);
+    expect(reads()).toBe(before + 2);
+    await advance(POLL_LIVE_MS);
+    expect(reads()).toBe(before + 3);
+  });
+
+  it('does not read before the first opening, when the conversation is closed, or while the page is hidden', async () => {
+    core.seed(['Hi']);
+    const b = make();
+    await advance(POLL_CLOSED_MS * 3);
+    expect(core.calls('conversations')).toEqual([]);
+    b.setOpen(true);
+    b.panelReady();
+    await settle();
+    b.setOpen(false);
+    visible = false;
+    document.dispatchEvent(new Event('visibilitychange'));
+    const reads = core.calls('conversation').length;
+    await advance(POLL_CLOSED_MS * 5);
+    expect(core.calls('conversation')).toHaveLength(reads);
+    visible = true;
+    document.dispatchEvent(new Event('visibilitychange'));
+    await settle();
+    core.thread = { ...core.thread!, lifecycle: 'CLOSED' };
+    b.refresh();
+    await settle();
+    const closed = core.calls('conversation').length;
+    await advance(POLL_CLOSED_MS * 5);
+    expect(core.calls('conversation')).toHaveLength(closed);
   });
 });

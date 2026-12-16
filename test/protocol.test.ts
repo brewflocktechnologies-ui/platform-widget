@@ -3,6 +3,7 @@ import {
   CHAT_MESSAGES_MAX,
   CHAT_SEND_MAX_LENGTH,
   chatConversationStates,
+  chatMessageStatuses,
   chatUnavailableReasons,
   envelope,
   GREET_MESSAGE_MAX_LENGTH,
@@ -150,7 +151,9 @@ describe('core mode messages', () => {
       { type: 'chat-session', status: 'ready', name: 'Ada' },
       { type: 'chat-session', status: 'unavailable', reason: 'origin' },
       { type: 'chat-state', conversation: 'with-agent' },
+      { type: 'chat-state', conversation: 'queued', id: 'a5d1c2e0-0000-4000-8000-000000000001' },
       { type: 'chat-messages', messages: [] },
+      { type: 'chat-messages', messages: chatMessageStatuses.map((status, i) => ({ ...own, id: 'm-' + i, seq: i + 1, pending: undefined, status })).map((m) => JSON.parse(JSON.stringify(m))) },
       { type: 'chat-messages', messages: [agent, own, { ...own, pending: undefined, failed: true }].map((m) => JSON.parse(JSON.stringify(m))) },
       { type: 'chat-realtime', token: 'a.b.c', endpoint: 'wss://realtime.example/connection/websocket', expiresAt: '2026-12-16T10:05:00Z' },
     ] as LoaderMessage[]) {
@@ -168,6 +171,8 @@ describe('core mode messages', () => {
       { type: 'chat-realtime-request' },
       { type: 'chat-live', live: true },
       { type: 'chat-live', live: false },
+      { type: 'chat-typing', typing: true },
+      { type: 'chat-typing', typing: false },
     ] as PanelMessage[]) {
       expect(parsePanelMessage(envelope(message))).toEqual(message);
     }
@@ -182,6 +187,11 @@ describe('core mode messages', () => {
     ['a too long name', bad('chat-session', { status: 'ready', name: 'x'.repeat(81) })],
     ['an extra session field', bad('chat-session', { status: 'ready', html: '<b>' })],
     ['an unknown conversation state', bad('chat-state', { conversation: 'archived' })],
+    ['an empty conversation id', bad('chat-state', { conversation: 'queued', id: '' })],
+    ['a too long conversation id', bad('chat-state', { conversation: 'queued', id: 'x'.repeat(65) })],
+    ['a conversation id that is not text', bad('chat-state', { conversation: 'queued', id: 7 })],
+    ['a message with an unknown status', bad('chat-messages', { messages: [{ ...own, status: 'read' }] })],
+    ['a message with a status that is not text', bad('chat-messages', { messages: [{ ...own, status: true }] })],
     ['messages that are not a list', bad('chat-messages', { messages: { length: 0 } })],
     ['too many messages', bad('chat-messages', { messages: Array.from({ length: CHAT_MESSAGES_MAX + 1 }, () => agent) })],
     ['a message without text', bad('chat-messages', { messages: [{ id: 'a', seq: 1, sender: 'other', at: 1 }] })],
@@ -212,6 +222,9 @@ describe('core mode messages', () => {
     ['an end with a field', bad('chat-end', { force: true })],
     ['a live flag that is not a boolean', bad('chat-live', { live: 'true' })],
     ['a live flag missing', bad('chat-live', {})],
+    ['a typing flag that is not a boolean', bad('chat-typing', { typing: 'yes' })],
+    ['a typing flag missing', bad('chat-typing', {})],
+    ['an extra field on typing', bad('chat-typing', { typing: true, conversationId: 'c' })],
     ['a loader-only type', bad('chat-state', { conversation: 'none' })],
   ])('the loader rejects %s', (_case, data) => {
     expect(parsePanelMessage(data)).toBeUndefined();

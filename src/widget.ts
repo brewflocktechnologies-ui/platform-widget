@@ -27,8 +27,8 @@
  *   hide-on-open come from `data-launcher-*`; the hint goes with the launcher
  *   only, and the greeting never shows with the chat card. The chat bar's and
  *   card's image is `data-chatbar-image`. The unread badge's place, tone and
- *   pulse (`data-badge-*`) are set on the trigger; its count comes with the
- *   chat backend.
+ *   pulse (`data-badge-*`) are set on the trigger; its count is the agent messages that
+ *   arrived while the panel was closed (core mode), cleared when it opens.
  * - The launcher's hint (`data-hint`, `data-hint-*`) shows until the visitor
  *   first opens the chat; it stays hidden after the panel closes again.
  * - Core mode (`data-widget-key` and `data-api`): a `ChatBridge` (`./chat/bridge`) makes every call to the chat
@@ -48,6 +48,7 @@ import { applyEmbedTokens, EMBED_ROOT_CLASS } from '@ds/engine/embed';
 import { DsChatbar, DsChatLauncher, DsGreetWindow, isIconName, ScopedElementsMixin, type IconName, type OpenChangeDetail } from '@ds/lit';
 import type { CanonicalTokenMap, ColorMode } from '@ds/tokens';
 import { ChatBridge } from './chat/bridge';
+import { chime } from './chat/chime';
 import { CoreClient } from './chat/client';
 import { isDismissKey, launcherLabel, panelUrl, type EmbedConfig } from './config';
 import { envelope, isAuthToken, listen, parsePanelMessage, type LoaderMessage, type PanelMessage, type PanelSize } from './protocol';
@@ -173,6 +174,8 @@ export class DsChatWidget extends ScopedElementsMixin(LitElement) {
   @state() private accessor greetingDue = false;
   /** The visitor has opened the chat, dismissed the greeting or sent a message: the greeting is gone for this page view. */
   @state() private accessor greetingRetired = false;
+  /** Core mode: agent messages that arrived while the panel was closed (the trigger's badge). */
+  @state() private accessor unread = 0;
 
   @query('iframe') private accessor frame!: HTMLIFrameElement | null;
   @query('.measure') private accessor measure!: HTMLElement | null;
@@ -315,6 +318,7 @@ export class DsChatWidget extends ScopedElementsMixin(LitElement) {
       .badgePlacement=${placement}
       .badgeTone=${tone}
       .badgePulse=${pulse}
+      .unread=${this.unread}
       @ds-open-change=${this.#onOpenChange}
       >${image ? html`<img slot="icon" src=${image} alt="" />` : nothing}</${launcher}
     >`;
@@ -344,6 +348,7 @@ export class DsChatWidget extends ScopedElementsMixin(LitElement) {
       .badgePlacement=${badge.placement}
       .badgeTone=${badge.tone}
       .badgePulse=${badge.pulse}
+      .unread=${this.unread}
       @ds-open-change=${this.#onOpenChange}
       >${text}${card && cardText ? html`<span slot="text">${cardText}</span>` : nothing}${image
         ? html`<img slot="icon" src=${image} alt="" />`
@@ -448,6 +453,8 @@ export class DsChatWidget extends ScopedElementsMixin(LitElement) {
         }
       },
       post: (message) => this.#post(message),
+      onUnread: (count) => (this.unread = count),
+      sound: this.options.chat.sound ? chime : undefined,
     });
     return this.#bridge;
   }
@@ -545,6 +552,9 @@ export class DsChatWidget extends ScopedElementsMixin(LitElement) {
         break;
       case 'chat-live':
         this.#bridge?.setLive(message.live);
+        break;
+      case 'chat-typing':
+        this.#bridge?.typing(message.typing);
         break;
     }
   }
