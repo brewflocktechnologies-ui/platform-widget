@@ -1,0 +1,31 @@
+# The widget's CDN Worker (src/worker): the whole origin, with no bucket.
+#   /embed/v1/*  the build in dist/ (`pnpm build` first), bundled with the Worker as static assets
+#   /ds/*, /fonts/*  read from the dashboard (DASHBOARD_ORIGIN) and cached
+# Deploy: `wrangler deploy --env stage|production` (see .github/workflows/deploy.yml).
+# Hostnames are Cloudflare Custom Domains on the brewflock.com zone: the first deploy creates the DNS record and certificate,
+# so neither may exist already. DASHBOARD_ORIGIN is a PLACEHOLDER until the dashboard is deployed: set its real address.
+name = "widget-cdn"
+main = "src/worker/index.ts"
+compatibility_date = "2026-01-01"
+workers_dev = false
+
+[assets]
+directory = "./dist"
+binding = "ASSETS"
+run_worker_first = true   # every request goes through the Worker (the CSP, the path rules); assets are read only by it
+html_handling = "none"    # panel.html stays panel.html (no redirect to /embed/v1/panel)
+not_found_handling = "none"
+
+[env.stage]
+name = "widget-cdn-stage"
+routes = [{ pattern = "widget-stage.brewflock.com", custom_domain = true }]
+[env.stage.vars]
+DASHBOARD_ORIGIN = "https://studio-stage.brewflock.com"
+REALTIME_ORIGINS = ""
+
+[env.production]
+name = "widget-cdn"
+routes = [{ pattern = "widget.brewflock.com", custom_domain = true }]
+[env.production.vars]
+DASHBOARD_ORIGIN = "https://studio.brewflock.com"
+REALTIME_ORIGINS = ""
