@@ -119,3 +119,47 @@ describe('panel.html', () => {
     expect(spy).not.toHaveBeenCalled();
   });
 });
+
+describe('/api/embed/config (the Studio\'s saved widget settings)', () => {
+  const dashboardJson = (body: unknown, status = 200) => vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(body), { status })));
+
+  it('passes the dashboard answer on with CORS and a 60 s cache', async () => {
+    dashboardJson({ attributes: { 'data-brand': 'Acme' } });
+    const response = await get('/api/embed/config?system=google');
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ attributes: { 'data-brand': 'Acme' } });
+    expect(response.headers.get('access-control-allow-origin')).toBe('*');
+    expect(response.headers.get('cache-control')).toContain('max-age=60');
+    expect(fetch).toHaveBeenCalledWith('https://studio.example/api/embed/config?system=google', expect.anything());
+  });
+
+  it('answers 404 with CORS for an unknown system, so the loader keeps the snippet attributes', async () => {
+    dashboardJson({ error: 'unknown system' }, 404);
+    const response = await get('/api/embed/config?system=nope');
+    expect(response.status).toBe(404);
+    expect(response.headers.get('access-control-allow-origin')).toBe('*');
+  });
+
+  it('answers 404 without asking the dashboard for a missing or invalid system id', async () => {
+    dashboardJson({});
+    expect((await get('/api/embed/config')).status).toBe(404);
+    expect((await get('/api/embed/config?system=A/../b')).status).toBe(404);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('answers 502, never cached, when the dashboard fails or is down', async () => {
+    dashboardJson({}, 500);
+    const failed = await get('/api/embed/config?system=google');
+    expect(failed.status).toBe(502);
+    expect(failed.headers.get('cache-control')).toBe('no-store');
+    expect(failed.headers.get('access-control-allow-origin')).toBe('*');
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('down'); }));
+    expect((await get('/api/embed/config?system=google')).status).toBe(502);
+  });
+
+  it('serves no other /api path', async () => {
+    dashboardJson({});
+    expect((await get('/api/embed/session')).status).toBe(404);
+    expect((await get('/api/embed/token')).status).toBe(404);
+  });
+});
