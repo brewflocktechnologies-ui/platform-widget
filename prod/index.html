@@ -27,7 +27,7 @@
     const tag = document.createElement('script');
     tag.src = `${cdn}/embed/v1/loader.js`;
     tag.async = true;
-    Object.assign(tag.dataset, { system, mode: 'system', dir: 'ltr', hint: 'Hi! Need a hand?' });
+    Object.assign(tag.dataset, { system, mode: 'system' }); // dir, hint and the rest come from the settings saved in the Studio
     tag.onload = () => { document.getElementById('status').textContent = `Loaded ${tag.src} (system "${system}"). The launcher should be in the bottom-right corner.`; };
     tag.onerror = () => { document.getElementById('status').textContent = `Could not load ${tag.src}.`; };
     document.body.append(tag);
