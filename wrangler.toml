@@ -3,7 +3,7 @@
 #   /ds/*, /fonts/*  read from the dashboard (DASHBOARD_ORIGIN) and cached
 # Deploy: `wrangler deploy --env stage|production` (see .github/workflows/deploy.yml).
 # Hostnames are Cloudflare Custom Domains on the brewflock.com zone: the first deploy creates the DNS record and certificate,
-# so neither may exist already. DASHBOARD_ORIGIN is a PLACEHOLDER until the dashboard is deployed: set its real address.
+# so neither may exist already. DASHBOARD_ORIGIN is the deployed dashboard (read-only, on MongoDB); one dashboard serves both environments.
 name = "widget-cdn"
 main = "src/worker/index.ts"
 compatibility_date = "2026-01-01"
@@ -20,12 +20,12 @@ not_found_handling = "none"
 name = "widget-cdn-stage"
 routes = [{ pattern = "widget-stage.brewflock.com", custom_domain = true }]
 [env.stage.vars]
-DASHBOARD_ORIGIN = "https://studio-stage.brewflock.com"
+DASHBOARD_ORIGIN = "https://mvpds-gsxp.vercel.app"
 REALTIME_ORIGINS = ""
 
 [env.production]
 name = "widget-cdn"
 routes = [{ pattern = "widget.brewflock.com", custom_domain = true }]
 [env.production.vars]
-DASHBOARD_ORIGIN = "https://studio.brewflock.com"
+DASHBOARD_ORIGIN = "https://mvpds-gsxp.vercel.app"
 REALTIME_ORIGINS = ""
