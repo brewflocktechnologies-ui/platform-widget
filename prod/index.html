@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Chat widget: deployed CDN</title>
+  <style>
+    body { font: 16px/1.5 system-ui, sans-serif; margin: 0; padding: 2rem; color: #1b1b1f; background: #f6f6f9; }
+    main { max-width: 42rem; }
+    code { background: #e6e6ee; padding: 0 .3em; border-radius: 4px; }
+    #status { margin-top: 1rem; padding: .5rem .75rem; border-radius: 6px; background: #e6e6ee; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Chat widget: deployed CDN</h1>
+    <p>Loads the widget from the Cloudflare Worker, not from the local build. <code>?system=&lt;id&gt;</code> picks the design system (default <code>default</code>); <code>?cdn=stage</code> uses the stage CDN instead of production.</p>
+    <p>The panel is framed only by origins the tenant allowed in the Studio's Embed card, so open this page from one of them (a <code>file://</code> page or an unlisted origin gets an empty panel). There is no chat backend, so messages won't be delivered.</p>
+    <div id="status">Loading…</div>
+  </main>
+
+  <script>
+    const params = new URLSearchParams(location.search);
+    const cdn = params.get('cdn') === 'stage' ? 'https://widget-stage.brewflock.com' : 'https://widget.brewflock.com';
+    const system = params.get('system') ?? 'default';
+
+    const tag = document.createElement('script');
+    tag.src = `${cdn}/embed/v1/loader.js`;
+    tag.async = true;
+    Object.assign(tag.dataset, { system, mode: 'system', dir: 'ltr', hint: 'Hi! Need a hand?' });
+    tag.onload = () => { document.getElementById('status').textContent = `Loaded ${tag.src} (system "${system}"). The launcher should be in the bottom-right corner.`; };
+    tag.onerror = () => { document.getElementById('status').textContent = `Could not load ${tag.src}.`; };
+    document.body.append(tag);
+  </script>
+</body>
+</html>
