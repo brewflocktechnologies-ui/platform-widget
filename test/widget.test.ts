@@ -349,6 +349,70 @@ describe('panel frame and protocol', () => {
   });
 });
 
+describe('loading the panel ahead of the first open', () => {
+  const hoverDock = (widget: DsChatWidget) => shadow(widget).querySelector('.dock')!.dispatchEvent(new Event('pointerenter'));
+
+  it('loads the hidden frame on the first hover, without opening the chat', async () => {
+    const widget = await mount();
+    expect(frameOf(widget)).toBeNull();
+    hoverDock(widget);
+    await settle(widget);
+    const frame = frameOf(widget)!;
+    expect(new URL(frame.src).pathname).toBe('/embed/v1/panel.html');
+    expect(frame.hidden).toBe(true);
+    expect(launcherOf(widget).open).toBe(false);
+  });
+
+  it('loads it when the widget takes focus', async () => {
+    const widget = await mount();
+    shadow(widget).querySelector('.dock')!.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+    await settle(widget);
+    expect(frameOf(widget)).not.toBeNull();
+  });
+
+  it('loads it when the greeting appears', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const widget = await mount(options({ greet: 'Need a hand?', greetDelay: '3' }));
+    expect(frameOf(widget)).toBeNull();
+    vi.advanceTimersByTime(3000);
+    await settle(widget);
+    expect(frameOf(widget)).not.toBeNull();
+    expect(launcherOf(widget).open).toBe(false);
+  });
+
+  it('keeps the same frame (no reload) when the chat is then opened, and shows it once ready', async () => {
+    const widget = await mount();
+    hoverDock(widget);
+    await settle(widget);
+    const frame = frameOf(widget)!;
+    const { panel } = attachPanel(widget);
+    await fromPanel(widget, panel, { type: 'ready' });
+    expect(frame.hidden).toBe(true); // ready, but not opened
+
+    await toggleLauncher(widget, true);
+    expect(frameOf(widget)).toBe(frame);
+    expect(frame.hidden).toBe(false);
+  });
+
+  it('does not try again after a panel that cannot load is dropped: the next open does', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const widget = await mount();
+    hoverDock(widget);
+    await toggleLauncher(widget, true);
+    vi.advanceTimersByTime(PANEL_READY_TIMEOUT_MS);
+    await settle(widget);
+    expect(frameOf(widget)).toBeNull();
+
+    hoverDock(widget);
+    await settle(widget);
+    expect(frameOf(widget)).toBeNull(); // hovering again does not reload it
+    await toggleLauncher(widget, true);
+    expect(frameOf(widget)).not.toBeNull();
+    error.mockRestore();
+  });
+});
+
 describe('session tokens', () => {
   it('answers token-request and auth-refresh with the host’s token', async () => {
     const getToken = vi.fn<GetToken>().mockReturnValueOnce('first.jwt.token').mockResolvedValueOnce('second.jwt.token');

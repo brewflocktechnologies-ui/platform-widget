@@ -120,6 +120,15 @@ describe('panel.html', () => {
   });
 });
 
+describe('the frame-ancestors lookup', () => {
+  it('asks the dashboard with a 30 s cache for answers and none for failures', async () => {
+    const fetcher = vi.fn(async () => new Response(JSON.stringify({ frameAncestors: 'https://a.example' })));
+    expect(await lookupFrameAncestors({ ASSETS: { fetch: vi.fn() }, DASHBOARD_ORIGIN: 'https://studio.example' }, 'acme', fetcher as unknown as typeof fetch)).toBe('https://a.example');
+    const init = (fetcher.mock.calls[0] as unknown as [string, { cf?: unknown }])[1];
+    expect(init.cf).toEqual({ cacheTtlByStatus: { '200-299': 30, '300-599': 0 } });
+  });
+});
+
 describe('/api/embed/config (the Studio\'s saved widget settings)', () => {
   const dashboardJson = (body: unknown, status = 200) => vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(body), { status })));
 

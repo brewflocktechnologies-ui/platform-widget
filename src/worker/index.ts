@@ -77,7 +77,9 @@ export async function lookupFrameAncestors(env: WorkerEnv, system: string | null
     const response = await fetcher(dashboard(env, `/api/embed/frame-ancestors?system=${encodeURIComponent(system)}`), {
       signal: AbortSignal.timeout(LOOKUP_TIMEOUT_MS),
       headers: { accept: 'application/json' },
-    });
+      // As long as the dashboard's own cache (30 s): every panel load otherwise waits for the dashboard and its database.
+      cf: { cacheTtlByStatus: { '200-299': 30, '300-599': 0 } },
+    } as RequestInit);
     if (!response.ok) return NONE;
     const { frameAncestors } = (await response.json()) as { frameAncestors?: unknown };
     return isSafeAncestors(frameAncestors) ? frameAncestors : NONE;
