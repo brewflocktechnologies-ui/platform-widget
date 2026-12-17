@@ -495,7 +495,7 @@ export class DsChatWidget extends ScopedElementsMixin(LitElement) {
     const schedule = (): void => {
       if (typeof window.requestIdleCallback === 'function') {
         const id = window.requestIdleCallback(() => this.#prewarm(), { timeout: IDLE_PREWARM_MS });
-        this.#cleanup.push(() => window.cancelIdleCallback(id));
+        this.#cleanup.push(() => window.cancelIdleCallback?.(id));
       } else {
         const id = setTimeout(() => this.#prewarm(), IDLE_PREWARM_MS);
         this.#cleanup.push(() => clearTimeout(id));
