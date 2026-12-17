@@ -55,6 +55,8 @@ import { envelope, isAuthToken, listen, parsePanelMessage, type LoaderMessage, t
 
 export const WIDGET_TAG = 'ds-chat-widget-v1';
 export const PANEL_READY_TIMEOUT_MS = 8000;
+/** The panel is loaded when the browser is idle after the page has loaded; at the latest this long after (and without `requestIdleCallback`, this long after the load). */
+export const IDLE_PREWARM_MS = 2000;
 
 /** Passed to the host's `getToken()`. `refresh`: the last token was rejected or is about to expire, so don't return a cached one. */
 export interface TokenRequest {
@@ -230,6 +232,7 @@ export class DsChatWidget extends ScopedElementsMixin(LitElement) {
         this.#prewarm();
       }, greeting.delay * 1000);
     }
+    this.#prewarmWhenIdle();
   }
 
   override disconnectedCallback(): void {
@@ -482,6 +485,29 @@ export class DsChatWidget extends ScopedElementsMixin(LitElement) {
     this.#prewarmed = true;
     this.panelSrc ??= this.#createPanelSrc();
   };
+
+  /**
+   * Also loads the panel once the page has loaded and the browser is idle, so a first tap (no hover before it) finds it
+   * ready too. Not for a visitor who asked to save data.
+   */
+  #prewarmWhenIdle(): void {
+    if ((navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData) return;
+    const schedule = (): void => {
+      if (typeof window.requestIdleCallback === 'function') {
+        const id = window.requestIdleCallback(() => this.#prewarm(), { timeout: IDLE_PREWARM_MS });
+        this.#cleanup.push(() => window.cancelIdleCallback(id));
+      } else {
+        const id = setTimeout(() => this.#prewarm(), IDLE_PREWARM_MS);
+        this.#cleanup.push(() => clearTimeout(id));
+      }
+    };
+    if (document.readyState === 'complete') {
+      schedule();
+    } else {
+      window.addEventListener('load', schedule, { once: true });
+      this.#cleanup.push(() => window.removeEventListener('load', schedule));
+    }
+  }
 
   async #open(): Promise<void> {
     this.open = true;
