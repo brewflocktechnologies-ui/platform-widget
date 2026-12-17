@@ -21,6 +21,9 @@ importers:
         specifier: 3.3.3
         version: 3.3.3
     devDependencies:
+      '@brewflocktechnologies-ui/tenant-themes':
+        specifier: 0.1.0
+        version: 0.1.0
       '@playwright/test':
         specifier: 1.66.0
         version: 1.66.0
@@ -60,6 +63,10 @@ packages:
     engines: {node: '>=22.18'}
     peerDependencies:
       lit: ^3.3.3
+
+  '@brewflocktechnologies-ui/tenant-themes@0.1.0':
+    resolution: {integrity: sha512-CksklE1oyBtCyyakt4/j9UwMbdMP8hFfqRROJ99/zco/2TgSCagGPa7e/CI1ozPi1xDoEju7tfXnLh9DCoKmwg==, tarball: https://npm.pkg.github.com/download/@brewflocktechnologies-ui/tenant-themes/0.1.0/51c23df8b972fc6038a63368e50c53f3b05b870b}
+    engines: {node: '>=22.18'}
 
   '@bundled-es-modules/deepmerge@4.3.2':
     resolution: {integrity: sha512-q8doe7ndrY2IolUOFIn0A0++JBX38pMhN7kFhTF4cnjIcILf6X6H2yWczInyv8ZFdR0lrE8088X8XS5efxXz8A==}
@@ -1460,6 +1467,8 @@ snapshots:
   '@brewflocktechnologies-ui/lit-components@0.1.0(lit@3.3.3)':
     dependencies:
       lit: 3.3.3
+
+  '@brewflocktechnologies-ui/tenant-themes@0.1.0': {}
 
   '@bundled-es-modules/deepmerge@4.3.2':
     dependencies:
