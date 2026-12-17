@@ -43,10 +43,10 @@
 import { css, LitElement, nothing, type PropertyValues, type TemplateResult } from 'lit';
 import { property, query, state } from 'lit/decorators.js';
 import { html } from 'lit/static-html.js';
-import { getSystemMode, resolveMode, watchSystemMode } from '@ds/engine';
-import { applyEmbedTokens, EMBED_ROOT_CLASS } from '@ds/engine/embed';
-import { DsChatbar, DsChatLauncher, DsGreetWindow, isIconName, ScopedElementsMixin, type IconName, type OpenChangeDetail } from '@ds/lit';
-import type { CanonicalTokenMap, ColorMode } from '@ds/tokens';
+import { getSystemMode, resolveMode, watchSystemMode } from '@brewflocktechnologies-ui/design-tokens/runtime';
+import { applyEmbedTokens, EMBED_ROOT_CLASS } from '@brewflocktechnologies-ui/design-tokens/runtime/embed';
+import { DsChatbar, DsChatLauncher, DsGreetWindow, isIconName, ScopedElementsMixin, type IconName, type OpenChangeDetail } from '@brewflocktechnologies-ui/lit-components';
+import type { CanonicalTokenMap, ColorMode } from '@brewflocktechnologies-ui/design-tokens';
 import { ChatBridge } from './chat/bridge';
 import { chime } from './chat/chime';
 import { CoreClient } from './chat/client';

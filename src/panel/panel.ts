@@ -37,10 +37,10 @@
  * say, sends with `chat-send` (a fresh `clientMessageId` each) and `chat-end`, and keeps
  * the realtime connection (`./live`). No attachments in core mode.
  */
-import '@ds/lit/define';
-import { isIconName, type CropDetail, type DsChatComposer, type DsChatStatus, type DsWelcomeCard, type ExpandDetail, type IconName, type MessageDelivery, type MessageSender, type SendDetail } from '@ds/lit';
-import { applySelection } from '@ds/engine';
-import { adoptStyles, embedTokenRule } from '@ds/engine/embed';
+import '@brewflocktechnologies-ui/lit-components/define';
+import { isIconName, type CropDetail, type DsChatComposer, type DsChatStatus, type DsWelcomeCard, type ExpandDetail, type IconName, type MessageDelivery, type MessageSender, type SendDetail } from '@brewflocktechnologies-ui/lit-components';
+import { applySelection } from '@brewflocktechnologies-ui/design-tokens/runtime';
+import { adoptStyles, embedTokenRule } from '@brewflocktechnologies-ui/design-tokens/runtime/embed';
 import { html, nothing, render, type TemplateResult } from 'lit';
 import { repeat } from 'lit/directives/repeat.js';
 import {
