@@ -37,8 +37,9 @@ jobs:
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - run: pnpm typecheck
-      - run: pnpm test
+      # build before test: `pnpm test` ends with size-limit, which measures dist/
       - run: pnpm build
+      - run: pnpm test
       - run: npx --yes wrangler@4 deploy --env ${{ inputs.environment }}
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CF_API_TOKEN }}

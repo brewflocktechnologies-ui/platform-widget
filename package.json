@@ -2,6 +2,7 @@
   "name": "@ds/embed",
   "version": "0.1.0",
   "private": true,
+  "packageManager": "pnpm@10.19.0",
   "type": "module",
   "description": "Chat embed: a tiny classic loader script, the in-page launcher (shadow DOM) and the iframe conversation panel, talking over a typed postMessage protocol.",
   "exports": {
