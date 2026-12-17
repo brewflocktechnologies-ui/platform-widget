@@ -1,6 +1,6 @@
 # platform-widget (`@ds/embed`)
 
-The customer chat widget of the platform: a tiny loader script, an in-page launcher and an iframe conversation panel. It is the embed of the MVPDS design-system platform and is built from the MVPDS packages (`@ds/engine`, `@ds/lit`, `@ds/tokens`), which are linked from `../MVPDS/packages/*` (read-only here). Its look comes from the design system's tokens, published on the CDN as `ds/<system>/...`.
+The customer chat widget of the platform: a tiny loader script, an in-page launcher and an iframe conversation panel. It is the embed of the MVPDS design-system platform. It is built from the published packages `@brewflocktechnologies-ui/design-tokens` (runtime and tokens) and `@brewflocktechnologies-ui/lit-components` (the components), installed from GitHub Packages. Its look comes from the design system's tokens, served by the CDN as `ds/<system>/...` (see [Hosting and deploying](#hosting-and-deploying)).
 
 Two modes, chosen by the snippet:
 
@@ -107,25 +107,79 @@ Core mode messages (the existing ones are unchanged; in core mode `auth`, `auth-
 
 The panel in core mode: a greeting bubble while there is no conversation; under the header a `role="status"` line says "Waiting for an agent" (`queued`) or "An agent has joined" (`with-agent`), without a name, and nothing otherwise or while the session is not `ready`; the agent's messages under the brand's `data-agent-name`; a failed own message is followed by a system line "This message was not sent"; `chat-state: closed` (closed by the agent or the visitor) shows the closed view with "Start a new chat", whose next message opens a new conversation; "End chat" asks the loader to close the conversation; the transcript download uses the shown messages; the composer is enabled while the session is `ready`, otherwise the status line says why ("This chat is not available from this site", "Chat is turned off", "Sign-in required", "Busy: try again in a minute", "Chat could not connect").
 
+## Hosting and deploying
+
+Production runs as one Cloudflare Worker per environment, with no bucket. The build (`dist/`) is bundled with the Worker as static assets; the design systems come from the **dashboard** (the MVPDS dashboard, on MongoDB), read by the Worker and cached at the edge.
+
+| Environment | Origin | Worker |
+|---|---|---|
+| production | `https://widget.brewflock.com` | `widget-cdn` |
+| stage | `https://widget-stage.brewflock.com` | `widget-cdn-stage` |
+
+Both are Cloudflare Custom Domains on the `brewflock.com` zone and read the same dashboard (`DASHBOARD_ORIGIN` in `wrangler.toml`, now `https://mvpds-gsxp.vercel.app`). The snippet's `src` is `https://widget.brewflock.com/embed/v1/loader.js`.
+
+```
+browser --> Worker (src/worker/index.ts) --+-- /embed/v1/*  the bundled build (dist/), no network
+                                           +-- /ds/*, /fonts/*, /api/embed/config, /api/embed/frame-ancestors
+                                                 --> dashboard --> MongoDB
+```
+
+### What the Worker serves
+
+Only these paths; everything else is 404 (GET and HEAD only, 405 otherwise):
+
+| Path | Source | Cache |
+|---|---|---|
+| `/embed/v1/loader.js` | build | `public, max-age=300` (a new release reaches visitors within about 5 minutes) |
+| `/embed/v1/panel.html?system=<id>` | build, plus a per-tenant CSP | `private, no-store` |
+| `/embed/v1/assets/*.js`, `*.css` | build (hashed names) | immutable |
+| `/ds/<system>/current.json` | dashboard | 60 s (`stale-while-revalidate`) |
+| `/ds/<system>/<version>/*`, `/fonts/*` | dashboard | immutable |
+| `/api/embed/config?system=<id>` | dashboard (the Studio's saved widget settings) | 60 s; CORS `*` |
+
+`/api/embed/session`, the Vite manifest and any non-canonical spelling of a path (`%70anel.html`, `..`) are not served. A dashboard that is down gives 502, never cached; a missing system gives 404 (the loader then keeps the snippet's attributes).
+
+### Who may frame the panel
+
+`panel.html` is the one file whose header depends on the tenant. The Worker asks the dashboard for `GET /api/embed/frame-ancestors?system=<id>` (the allowed origins the Studio saved for that tenant, answer cached 30 s) and sets `frame-ancestors` to exactly those origins. Any failure, an unknown system, an invalid answer or no saved origin gives `frame-ancestors 'none'`: the panel is framed by nobody, never by everybody. So a new site works only after its exact origin (`https://www.example.com`, no path, no wildcard) is added on the tenant's **Embed** card in the Studio; the change shows within about a minute. The widget on that page needs nothing else.
+
+### The panel is loaded before it is opened
+
+The panel iframe is created hidden, once, before the visitor opens the chat: on the first hover or focus of the widget, when the greeting appears, or when the browser is idle after the page has loaded (at the latest 2 s later; not for a visitor with Save-Data on). Measured on production, a click then shows the panel in about 60 ms instead of about 1.2 s. The frame only loads: the chat session, polling and realtime still start on the first open. The cost is one `panel.html` request per page view, even when the chat is never opened. A panel that fails to load is not retried by hovering; the next open retries it, with its 8 s limit.
+
+### Deploying
+
+Manual only: **Actions, Deploy, Run workflow**, pick the branch and the environment. The job installs (from GitHub Packages), type-checks, builds, runs the tests and size limits, then `wrangler deploy --env stage|production`. Stage can be deployed from any branch (use it to try a change); deploy production from `main`.
+
+Needed once, per environment (Settings, Environments): the secret `CF_API_TOKEN` (permissions Workers Scripts: Edit and Workers Routes: Edit) and the variable `CF_ACCOUNT_ID`. The workflow also needs read access to the three GitHub Packages (`design-tokens`, `lit-components`, `tenant-themes`): each package's "Manage Actions access" must list this repository. The first deploy of a hostname creates its DNS record and certificate, so none may exist already. Never put a token in a file.
+
+To change the hostnames or the dashboard, edit `wrangler.toml`. To roll back, run Deploy again from the previous commit.
+
+### Test pages
+
+- `dev/index.html`: the local preview. `pnpm build`, then `node dev/serve.mjs` (<http://localhost:5199>, `?system=<id>`). With `DASHBOARD_ORIGIN=http://localhost:3000` the design systems and the Studio's settings come from that dashboard. It does not include the Worker's panel lookup, so it can't show the production load time.
+- `prod/index.html`: loads the widget from the deployed CDN (`?cdn=stage` for stage, `?system=<id>`). It is published to GitHub Pages by `.github/workflows/pages.yml` (on a change to `prod/` on `main`, or by hand) at <https://brewflocktechnologies-ui.github.io/platform-widget/>. For its panel to open, add `https://brewflocktechnologies-ui.github.io` to the tenant's allowed origins in the Studio (that origin is shared by every Pages site of the organisation, so use it for testing only).
+
 ## Build and test
 
-Package manager: pnpm 10.19.0 (`npx pnpm@10.19.0 ...`). The `@ds/*` packages are linked from `../MVPDS/packages/*`; build those first as needed.
+Package manager: pnpm 10.19.0 (`npx pnpm@10.19.0 ...`; also set as `packageManager`). The `@brewflocktechnologies-ui/*` packages come from GitHub Packages: a token with `read:packages` in your user-level `~/.npmrc` is needed to install (never in this repository).
 
 ```
 npx pnpm@10.19.0 install          # after changing dependencies (centrifuge 5.8.0)
 npx pnpm@10.19.0 typecheck        # tsc
 npx pnpm@10.19.0 exec vitest run  # unit tests (Vitest 3 + jsdom)
 npx pnpm@10.19.0 build            # dist/embed/v1: loader.js, panel.html, assets/*
-npx pnpm@10.19.0 exec size-limit  # loader and launcher chunk budgets (gzip)
+npx pnpm@10.19.0 exec size-limit  # loader and launcher chunk budgets (gzip); needs the build first
+npx pnpm@10.19.0 test             # vitest, then size-limit
 ```
 
 The tests use `test/stubs/centrifuge.ts` in place of the real client (`vitest.config.ts`): no test opens a WebSocket. The live module is tested with a fake client.
 
-`dist/embed/v1` is served from "our origin" by `@ds/embed/server` (`createCanonicalResolver`, `embedFileHeaders`, `panelCsp`).
+`dist/embed/v1` is served from "our origin": by the Worker in production (see above), and by `@ds/embed/server` (`createCanonicalResolver`, `embedFileHeaders`, `panelCsp`) for a host that wants to serve it itself. The Worker and that module share `src/csp.ts` (no Node APIs).
 
 ## Running it locally with the platform
 
-1. In the MVPDS clone (`../MVPDS`): `npx pnpm@10.16.0 install --filter "@ds/embed..." --filter "@ds/tokens..."`, then `npx pnpm@10.16.0 --filter @ds/tokens run build` (design-system tokens, served as `ds/default/...`).
+1. This repository no longer links the MVPDS clone: the Default design system is in the `design-tokens` package. Building `@ds/tokens` in `../MVPDS` is needed only if platform-infra's `widget-host` still serves `ds/default/...` from there (check its own docs).
 2. Here: `npx pnpm@10.19.0 install && npx pnpm@10.19.0 build`.
 3. In `INFRA/platform-infra`: `bash scripts/up-local.sh --all`, start platform-core and the BFF, `docker compose --profile chat-sim up -d` (this starts `widget-host`, which serves `dist/embed` and the tokens at <http://widget.platform.localhost>, and the test page host), then `node tests/chat-setup.mjs` for a demo tenant, workspace, inbox, widget site and agents.
 4. Open <http://chat-sim.platform.localhost/embed.html?key=KEY> with the site's widget key (the dashboard's Chat setup shows it with the tag to copy). The page's origin must be one of the site's allowed origins.
@@ -149,7 +203,8 @@ Size budget: the launcher chunk is limited to 45 kB gzip (it was 35 kB in the MV
 - Everything from a page, a URL, the API or the other window is validated before use: attributes (`config.ts`), origins (`origin.ts`), protocol messages (`protocol.ts`, strict and bounded), API answers (`chat/client.ts`).
 - The API origin must be https (http only on a local development host). No wildcard, no path, no credentials.
 - The session token is in memory only, in a request header, never in a URL, a log or storage. The Keycloak token goes only to the API, never to the panel.
-- The panel runs with a strict CSP (no inline script or style, `connect-src 'self'` plus the realtime origin you pass to `panelCsp`) and is framed only by the allowed ancestors.
+- The panel runs with a strict CSP (no inline script or style, `connect-src 'self'` plus the realtime origin you pass to `panelCsp`) and is framed only by the allowed ancestors. In production the Worker sets `frame-ancestors` from the dashboard and fails closed to `'none'`.
+- The Worker serves a fixed list of paths only (canonical spellings, the build files by name, `/ds` and `/fonts`, and the one read-only `/api/embed/config`); it forwards nothing else to the dashboard and sends the dashboard no cookie or visitor data.
 - The host page's `Origin` is what core trusts; the widget never forges it. An origin core does not allow gets `CHAT_ORIGIN_NOT_ALLOWED`, and the panel says so.
 - Realtime events carry identifiers only; message content is always read over the authenticated REST API.
 - The typing and delivered-cursor calls are made by the host page like every other call, so core checks the host page's `Origin` on them too; the panel makes no new call and its CSP is unchanged. `chat-typing` is a strict boolean-only message; `chat-state` and `chat-messages` only gained optional bounded fields.
