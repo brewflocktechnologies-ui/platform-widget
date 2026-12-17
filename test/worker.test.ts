@@ -1,0 +1,121 @@
+/** The CDN Worker: canonical paths only, production headers, and a panel CSP whose frame-ancestors fails closed. */
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import worker, { lookupFrameAncestors, type WorkerEnv } from '../src/worker';
+
+const built: Record<string, string> = {
+  '/embed/v1/panel.html': '<html>panel</html>',
+  '/embed/v1/loader.js': 'loader',
+  '/embed/v1/assets/panel-abc.js': 'js',
+  '/embed/v1/.vite/manifest.json': '{}',
+};
+const env = (extra: Partial<WorkerEnv> = {}): WorkerEnv => ({
+  ASSETS: { fetch: async (request) => { const body = built[new URL(request.url).pathname]; return body === undefined ? new Response('x', { status: 404 }) : new Response(body); } },
+  DASHBOARD_ORIGIN: 'https://studio.example',
+  ...extra,
+});
+const get = (path: string, e = env(), method = 'GET') => worker.fetch(new Request(`https://cdn.example${path}`, { method }), e);
+const stubDashboard = (body: unknown, ok = true) => vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(body), { status: ok ? 200 : 500 })));
+/** A dashboard that serves theme files, and answers the frame-ancestors lookup. */
+const stubThemes = (status = 200) => vi.stubGlobal('fetch', vi.fn(async (url: string) => new Response(status === 200 ? `from ${new URL(url).pathname}` : 'x', { status, headers: { 'content-type': 'application/octet-stream' } })));
+afterEach(() => vi.unstubAllGlobals());
+
+describe('the build (bundled assets)', () => {
+  it('serves the build files with the production cache policy', async () => {
+    expect((await get('/embed/v1/loader.js')).headers.get('cache-control')).toBe('public, max-age=300');
+    expect((await get('/embed/v1/assets/panel-abc.js')).headers.get('cache-control')).toBe('public, max-age=31536000, immutable');
+    const loader = await get('/embed/v1/loader.js');
+    expect(loader.headers.get('access-control-allow-origin')).toBe('*');
+    expect(loader.headers.get('content-type')).toBe('text/javascript; charset=utf-8');
+    expect(await loader.text()).toBe('loader');
+  });
+
+  it.each(['/embed/v1/%70anel.html', '/embed/v1/Panel.html', '//embed/v1/loader.js', '/embed/v1/missing.js', '/embed/v1/.vite/manifest.json', '/embed/v1/assets/x.map', '/other/x.js', '/'])('refuses %s', async (path) => {
+    expect((await get(path)).status).toBe(404);
+  });
+
+  it('allows only GET and HEAD', async () => {
+    expect((await get('/embed/v1/loader.js', env(), 'POST')).status).toBe(405);
+    const head = await get('/embed/v1/loader.js', env(), 'HEAD');
+    expect(head.status).toBe(200);
+    expect(await head.text()).toBe('');
+  });
+});
+
+describe('design systems and fonts (from the dashboard)', () => {
+  it('serves them with our headers, whatever the dashboard sent', async () => {
+    stubThemes();
+    const pointer = await get('/ds/google/current.json');
+    expect(pointer.status).toBe(200);
+    expect(await pointer.text()).toBe('from /ds/google/current.json');
+    expect(pointer.headers.get('cache-control')).toContain('max-age=60');
+    expect(pointer.headers.get('content-type')).toBe('application/json; charset=utf-8');
+    expect(pointer.headers.get('access-control-allow-origin')).toBe('*');
+    const css = await get('/ds/google/1.1.0/tokens.css');
+    expect(css.headers.get('cache-control')).toBe('public, max-age=31536000, immutable');
+    expect(css.headers.get('content-type')).toBe('text/css; charset=utf-8');
+    expect((await get('/fonts/brand/abc.woff2')).headers.get('content-type')).toBe('font/woff2');
+    expect(fetch).toHaveBeenCalledWith('https://studio.example/ds/google/current.json', expect.anything());
+  });
+
+  it('sends nothing of the visitor to the dashboard but the accepted type', async () => {
+    stubThemes();
+    await worker.fetch(new Request('https://cdn.example/ds/google/current.json', { headers: { cookie: 'a=b', authorization: 'Bearer x' } }), env());
+    const init = (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls[0]![1] as RequestInit;
+    expect(Object.keys(init.headers as object)).toEqual(['accept']);
+  });
+
+  it('maps a missing file to 404 and any other dashboard failure to 502, never cached', async () => {
+    stubThemes(404);
+    expect((await get('/ds/nope/current.json')).status).toBe(404);
+    stubThemes(500);
+    const bad = await get('/ds/google/current.json');
+    expect(bad.status).toBe(502);
+    expect(bad.headers.get('cache-control')).toBe('no-store');
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('down'); }));
+    expect((await get('/ds/google/current.json')).status).toBe(502);
+  });
+
+  it('does not forward paths that are not canonical', async () => {
+    stubThemes();
+    expect((await get('/ds/google/%41.json')).status).toBe(404);
+    expect((await get('/ds/')).status).toBe(404);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+});
+
+describe('panel.html', () => {
+  it("is framed only by the dashboard's origins, private and no-store", async () => {
+    stubDashboard({ frameAncestors: 'https://a.example https://b.example' });
+    const response = await get('/embed/v1/panel.html?system=google');
+    expect(response.headers.get('cache-control')).toBe('private, no-store');
+    const csp = response.headers.get('content-security-policy')!;
+    expect(csp).toContain('frame-ancestors https://a.example https://b.example');
+    expect(csp).toContain("script-src 'self'");
+    expect(fetch).toHaveBeenCalledWith('https://studio.example/api/embed/frame-ancestors?system=google', expect.anything());
+  });
+
+  it('adds the realtime origins to connect-src', async () => {
+    stubDashboard({ frameAncestors: "'none'" });
+    const csp = (await get('/embed/v1/panel.html?system=google', env({ REALTIME_ORIGINS: 'wss://rt.example, wss://rt2.example' }))).headers.get('content-security-policy')!;
+    expect(csp).toContain("connect-src 'self' wss://rt.example wss://rt2.example");
+  });
+
+  it.each([
+    ['dashboard error', () => stubDashboard({}, false)],
+    ['dashboard unreachable', () => vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('down'); }))],
+    ['a value that is not origins', () => stubDashboard({ frameAncestors: "https://a.example; script-src *" })],
+    ['a wildcard', () => stubDashboard({ frameAncestors: '*' })],
+    ['a non-string', () => stubDashboard({ frameAncestors: 5 })],
+  ])('fails closed on %s', async (_name, arrange) => {
+    arrange();
+    expect((await get('/embed/v1/panel.html?system=google')).headers.get('content-security-policy')).toContain("frame-ancestors 'none'");
+  });
+
+  it('does not call the dashboard for a missing or invalid system id', async () => {
+    const spy = vi.fn();
+    expect(await lookupFrameAncestors(env(), null, spy)).toBe("'none'");
+    expect(await lookupFrameAncestors(env(), 'a/../b', spy)).toBe("'none'");
+    expect(await lookupFrameAncestors(env(), 'X'.repeat(80), spy)).toBe("'none'");
+    expect(spy).not.toHaveBeenCalled();
+  });
+});

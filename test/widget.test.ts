@@ -11,7 +11,7 @@
  * The full browser behaviour (focus, layout, keyboard) is the embed-fixture
  * e2e (AT-14, AT-15).
  */
-import type { DsChatbar, DsChatLauncher, DsGreetWindow } from '@ds/lit';
+import type { DsChatbar, DsChatLauncher, DsGreetWindow } from '@brewflocktechnologies-ui/lit-components';
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import { readEmbedConfig } from '../src/config';
 import { mountChatWidget } from '../src/launcher';

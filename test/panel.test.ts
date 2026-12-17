@@ -11,11 +11,11 @@
  * The parent window is a light-DOM iframe's window, so `postMessage` to the
  * host and messages from it go through real windows.
  */
-import type { DsChatComposer } from '@ds/lit';
+import type { DsChatComposer } from '@brewflocktechnologies-ui/lit-components';
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import { envelope, parsePanelMessage, type LoaderMessage, type PanelMessage } from '../src/protocol';
 
-vi.mock('@ds/lit/define', () => ({}));
+vi.mock('@brewflocktechnologies-ui/lit-components/define', () => ({}));
 
 const PANEL_BASE = `${location.origin}/`;
 const SESSION_URL = `${PANEL_BASE}api/embed/session`;

@@ -11,8 +11,8 @@
  * document, as a constructable stylesheet (`<style>` where those are missing).
  * Fonts are optional: any failure leaves the system font stack in place.
  */
-import { adoptStyles } from '@ds/engine/embed';
-import { fontFaceRule } from '@ds/tokens';
+import { adoptStyles } from '@brewflocktechnologies-ui/design-tokens/runtime/embed';
+import { fontFaceRule } from '@brewflocktechnologies-ui/design-tokens';
 import { isRecord, tokensUrl } from './config';
 
 const ADDED = Symbol.for('ds-chat.v1.fonts');

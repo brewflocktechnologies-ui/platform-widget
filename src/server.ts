@@ -16,7 +16,6 @@
  */
 import { realpathSync, statSync } from 'node:fs';
 import { extname, join } from 'node:path';
-import { isValidConnectOrigin } from './origin';
 
 export const STATIC_CONTENT_TYPES: Readonly<Record<string, string>> = {
   '.js': 'text/javascript; charset=utf-8',
@@ -32,27 +31,7 @@ export const SHORT_TTL = 'public, max-age=300';
 /** Plain URL paths only: letters, digits, `.`, `_`, `-` and single slashes. Anything percent-encoded is refused. */
 export const CANONICAL_PATH = /^(?:\/[A-Za-z0-9_-][A-Za-z0-9._-]*)+$/;
 
-/**
- * The panel's policy: same-origin scripts, styles, fonts and connections only; images from our origin,
- * `data:` (the visitor's cropped pictures) and https (the tenant's welcome logo and team photos,
- * `data-welcome-logo`, `data-welcome-team-photos`); framed only by `frameAncestors`.
- * `connectSources` adds origins the panel may connect to besides its own, e.g. the realtime WebSocket
- * (`wss://realtime.example`); each must be an http(s) or ws(s) origin (plain http and ws on a local host only).
- */
-export function panelCsp(frameAncestors: string, connectSources: string[] = []): string {
-  for (const source of connectSources) {
-    if (!isValidConnectOrigin(source)) throw new Error(`[ds-chat] invalid connect source "${source}" (an https, wss, http or ws origin; http and ws only on a local host)`);
-  }
-  return [
-    "default-src 'none'",
-    "script-src 'self'",
-    "style-src 'self'",
-    "img-src 'self' data: https:",
-    "font-src 'self'",
-    ["connect-src 'self'", ...connectSources].join(' '),
-    `frame-ancestors ${frameAncestors}`,
-  ].join('; ');
-}
+export { panelCsp } from './csp';
 
 export interface StaticRoot {
   /** URL prefix, with leading and trailing slash (`/embed/`). */
