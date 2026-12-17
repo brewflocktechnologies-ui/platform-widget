@@ -3,6 +3,7 @@
  *
  *   /embed/v1/loader.js, panel.html, assets/*   the build, bundled with the Worker (`[assets]` in wrangler.toml)
  *   /ds/*, /fonts/*                             the design systems and fonts, read from the dashboard and cached here
+ *   /api/embed/config?system=<id>               the Studio's saved widget settings (the loader reads them from its own origin)
  *
  * `panel.html` gets the one header a static file cannot have: a `frame-ancestors` that depends on the tenant, asked
  * from the dashboard (`/api/embed/frame-ancestors?system=`). Any failure there is `'none'`: the panel is then framed
@@ -87,6 +88,34 @@ export async function lookupFrameAncestors(env: WorkerEnv, system: string | null
 
 const realtimeOrigins = (env: WorkerEnv): string[] => (env.REALTIME_ORIGINS ?? '').split(',').map((s) => s.trim()).filter(Boolean);
 
+const CORS = { 'Access-Control-Allow-Origin': '*', 'X-Content-Type-Options': 'nosniff' };
+const json = (body: unknown, status: number, cacheControl: string) =>
+  new Response(JSON.stringify(body), { status, headers: { ...CORS, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': cacheControl } });
+
+/**
+ * `GET /api/embed/config?system=<id>`: the loader asks its own origin for the settings the Studio saved. Read from the
+ * dashboard. 200 and 404 (unknown system: the loader keeps the snippet's attributes) are passed on, with CORS and a
+ * 60 s cache; anything else is a 502 that is never cached.
+ */
+async function widgetConfig(request: Request, env: WorkerEnv, system: string | null): Promise<Response> {
+  if (system === null || !SYSTEM_ID.test(system)) return json({ error: 'unknown system' }, 404, 'no-store');
+  let upstream: Response;
+  try {
+    upstream = await fetch(dashboard(env, `/api/embed/config?system=${encodeURIComponent(system)}`), {
+      headers: { accept: 'application/json' },
+      signal: AbortSignal.timeout(LOOKUP_TIMEOUT_MS),
+      cf: { cacheTtlByStatus: { '200-299': 60, '300-599': 0 } },
+    } as RequestInit);
+  } catch {
+    return json({ error: 'unavailable' }, 502, 'no-store');
+  }
+  if (upstream.status === 404) return json({ error: 'unknown system' }, 404, 'no-store');
+  if (!upstream.ok) return json({ error: 'unavailable' }, 502, 'no-store');
+  return new Response(request.method === 'HEAD' ? null : upstream.body, {
+    headers: { ...CORS, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'public, max-age=60, stale-while-revalidate=600' },
+  });
+}
+
 const notFound = () => new Response('Not found', { status: 404, headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } });
 
 /** A design-system or font file: read from the dashboard (cached by Cloudflare), re-served with our headers. */
@@ -115,6 +144,7 @@ export default {
     const path = url.pathname;
     if (!CANONICAL_PATH.test(path)) return notFound();
 
+    if (path === '/api/embed/config') return widgetConfig(request, env, url.searchParams.get('system'));
     if (THEME_FILE.test(path)) return theme(request, env, path);
     if (!BUILD_FILE.test(path)) return notFound();
 
