@@ -17,7 +17,7 @@ import { readEmbedConfig } from '../src/config';
 import { mountChatWidget } from '../src/launcher';
 import { envelope, parseLoaderMessage, type LoaderMessage, type PanelMessage } from '../src/protocol';
 import { chime } from '../src/chat/chime';
-import { PANEL_READY_TIMEOUT_MS, WIDGET_TAG, type DsChatWidget, type GetToken, type WidgetOptions } from '../src/widget';
+import { IDLE_PREWARM_MS, PANEL_READY_TIMEOUT_MS, WIDGET_TAG, type DsChatWidget, type GetToken, type WidgetOptions } from '../src/widget';
 
 vi.mock('../src/chat/chime', () => ({ chime: vi.fn() })); // the chunk that makes the sound
 
@@ -346,6 +346,120 @@ describe('panel frame and protocol', () => {
     window.dispatchEvent(new MessageEvent('message', { data: envelope({ type: 'ready' }), origin: PANEL_ORIGIN, source: panel }));
     await settle(widget);
     expect(posted).not.toHaveBeenCalled();
+  });
+});
+
+describe('loading the panel ahead of the first open', () => {
+  const hoverDock = (widget: DsChatWidget) => shadow(widget).querySelector('.dock')!.dispatchEvent(new Event('pointerenter'));
+
+  it('loads the hidden frame on the first hover, without opening the chat', async () => {
+    const widget = await mount();
+    expect(frameOf(widget)).toBeNull();
+    hoverDock(widget);
+    await settle(widget);
+    const frame = frameOf(widget)!;
+    expect(new URL(frame.src).pathname).toBe('/embed/v1/panel.html');
+    expect(frame.hidden).toBe(true);
+    expect(launcherOf(widget).open).toBe(false);
+  });
+
+  it('loads it when the widget takes focus', async () => {
+    const widget = await mount();
+    shadow(widget).querySelector('.dock')!.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+    await settle(widget);
+    expect(frameOf(widget)).not.toBeNull();
+  });
+
+  it('loads it when the greeting appears', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const widget = await mount(options({ greet: 'Need a hand?', greetDelay: '3' }));
+    expect(frameOf(widget)).toBeNull();
+    vi.advanceTimersByTime(3000);
+    await settle(widget);
+    expect(frameOf(widget)).not.toBeNull();
+    expect(launcherOf(widget).open).toBe(false);
+  });
+
+  it('keeps the same frame (no reload) when the chat is then opened, and shows it once ready', async () => {
+    const widget = await mount();
+    hoverDock(widget);
+    await settle(widget);
+    const frame = frameOf(widget)!;
+    const { panel } = attachPanel(widget);
+    await fromPanel(widget, panel, { type: 'ready' });
+    expect(frame.hidden).toBe(true); // ready, but not opened
+
+    await toggleLauncher(widget, true);
+    expect(frameOf(widget)).toBe(frame);
+    expect(frame.hidden).toBe(false);
+  });
+
+  describe('when the browser is idle', () => {
+    afterEach(() => {
+      Reflect.deleteProperty(window, 'requestIdleCallback');
+      Reflect.deleteProperty(window, 'cancelIdleCallback');
+      Reflect.deleteProperty(navigator, 'connection');
+    });
+
+    it('loads the hidden frame in an idle callback, without a hover', async () => {
+      const callbacks: (() => void)[] = [];
+      Object.assign(window, { requestIdleCallback: vi.fn((cb: () => void) => callbacks.push(cb)), cancelIdleCallback: vi.fn() });
+      const widget = await mount();
+      expect(frameOf(widget)).toBeNull();
+      expect(window.requestIdleCallback).toHaveBeenCalledWith(expect.any(Function), { timeout: IDLE_PREWARM_MS });
+
+      callbacks[0]!();
+      await settle(widget);
+      expect(frameOf(widget)).not.toBeNull();
+      expect(frameOf(widget)!.hidden).toBe(true);
+      expect(launcherOf(widget).open).toBe(false);
+    });
+
+    it('falls back to a timer without requestIdleCallback', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const widget = await mount();
+      vi.advanceTimersByTime(IDLE_PREWARM_MS - 1);
+      await settle(widget);
+      expect(frameOf(widget)).toBeNull();
+      vi.advanceTimersByTime(1);
+      await settle(widget);
+      expect(frameOf(widget)).not.toBeNull();
+    });
+
+    it('does nothing for a visitor who saves data', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      Object.defineProperty(navigator, 'connection', { value: { saveData: true }, configurable: true });
+      const widget = await mount();
+      vi.advanceTimersByTime(IDLE_PREWARM_MS * 2);
+      await settle(widget);
+      expect(frameOf(widget)).toBeNull();
+    });
+
+    it('cancels the idle load when the widget is removed', async () => {
+      const cancel = vi.fn();
+      Object.assign(window, { requestIdleCallback: vi.fn(() => 7), cancelIdleCallback: cancel });
+      const widget = await mount();
+      widget.remove();
+      expect(cancel).toHaveBeenCalledWith(7);
+    });
+  });
+
+  it('does not try again after a panel that cannot load is dropped: the next open does', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const widget = await mount();
+    hoverDock(widget);
+    await toggleLauncher(widget, true);
+    vi.advanceTimersByTime(PANEL_READY_TIMEOUT_MS);
+    await settle(widget);
+    expect(frameOf(widget)).toBeNull();
+
+    hoverDock(widget);
+    await settle(widget);
+    expect(frameOf(widget)).toBeNull(); // hovering again does not reload it
+    await toggleLauncher(widget, true);
+    expect(frameOf(widget)).not.toBeNull();
+    error.mockRestore();
   });
 });
 
