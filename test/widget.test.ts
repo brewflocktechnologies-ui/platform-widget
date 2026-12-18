@@ -778,6 +778,18 @@ describe('core mode (the chat backend, called from the host page)', () => {
     expect(JSON.stringify(posted.mock.calls)).not.toContain('kc.jwt.token');
   });
 
+  it('gives a panel that was ready before the first open (prewarmed) the session once the chat is opened', async () => {
+    const widget = await mount(options(CORE_ATTRIBUTES()));
+    shadow(widget).querySelector('.dock')!.dispatchEvent(new Event('pointerenter'));
+    await settle(widget);
+    const { panel, posted } = attachPanel(widget);
+    await fromPanel(widget, panel, { type: 'ready' }); // ready before any bridge exists
+    expect(calls).toEqual([]);
+
+    await toggleLauncher(widget, true);
+    await vi.waitFor(() => expect(postedMessages(posted)).toContainEqual({ type: 'chat-session', status: 'ready' }));
+  });
+
   it('gives the panel the session state once it is ready', async () => {
     const widget = await mount(options(CORE_ATTRIBUTES()));
     const { panel, posted } = await openPanel(widget);

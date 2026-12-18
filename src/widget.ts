@@ -456,6 +456,7 @@ export class DsChatWidget extends ScopedElementsMixin(LitElement) {
   #chat(): ChatBridge | undefined {
     const { core, getToken } = this.options;
     if (!core) return undefined;
+    const first = !this.#bridge;
     this.#bridge ??= new ChatBridge({
       api: new CoreClient(core),
       getToken: async (refresh) => {
@@ -470,6 +471,9 @@ export class DsChatWidget extends ScopedElementsMixin(LitElement) {
       onUnread: (count) => (this.unread = count),
       sound: this.options.chat.sound ? chime : undefined,
     });
+    // The prewarmed panel may have said `ready` before the bridge existed: without this the bridge would never
+    // post to it and the composer would stay on "Connecting…". (Loads the panel's state only; makes no call.)
+    if (first && this.panelReady) this.#bridge.panelReady();
     return this.#bridge;
   }
 
