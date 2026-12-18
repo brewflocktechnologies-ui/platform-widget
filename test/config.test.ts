@@ -113,6 +113,7 @@ describe('loader config (data-* attributes)', () => {
       chatbarHideOnOpen: 'true',
       chatbarTruncate: '',
       chatbarHoverZoom: 'true',
+      chatbarAttention: 'bounce',
       chatbarImage: 'https://acme.example/mark.png',
     };
     expect(readEmbedConfig(dataset).chatbar).toEqual({
@@ -129,10 +130,12 @@ describe('loader config (data-* attributes)', () => {
       hideOnOpen: true,
       truncate: true,
       hoverZoom: true,
+      attention: 'bounce',
       image: 'https://acme.example/mark.png',
     });
     expect(readEmbedConfig({ system: 'acme', chatbarText: '  ', chatbarCta: '' }).chatbar).toEqual(CHATBAR_DEFAULTS);
     expect(() => readEmbedConfig({ system: 'acme', chatbarImage: 'logo.png' })).toThrow(/data-chatbar-image/);
+    expect(() => readEmbedConfig({ system: 'acme', chatbarAttention: 'spin' })).toThrow(/data-chatbar-attention/);
   });
 
   it('reads the unread badge (data-badge-*) for every trigger', () => {
