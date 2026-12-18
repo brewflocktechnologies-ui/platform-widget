@@ -340,7 +340,7 @@ export class DsChatWidget extends ScopedElementsMixin(LitElement) {
   /** The chat bar, or the chat card (which collapses to the bar by itself once the chat has been opened and closed). */
   #renderChatbar(): TemplateResult {
     const chatbar = this.scopedTag('ds-chatbar');
-    const { text, cardText, cta, size, shape, tone, align, fill, flat, hideOnOpen, truncate, hoverZoom, image } = this.options.chatbar;
+    const { text, cardText, cta, size, shape, tone, align, fill, flat, hideOnOpen, truncate, hoverZoom, attention, image } = this.options.chatbar;
     const badge = this.options.badge;
     const card = this.options.layout.trigger === 'chatcard';
     return html`<${chatbar}
@@ -358,6 +358,7 @@ export class DsChatWidget extends ScopedElementsMixin(LitElement) {
       .hideOnOpen=${hideOnOpen}
       .truncate=${truncate}
       .hoverZoom=${hoverZoom}
+      .attention=${attention}
       .badgePlacement=${badge.placement}
       .badgeTone=${badge.tone}
       .badgePulse=${badge.pulse}

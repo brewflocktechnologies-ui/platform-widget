@@ -585,13 +585,14 @@ describe('hint and greeting', () => {
 
   it('shows the chat bar instead of the launcher (data-trigger="chatbar"), without the hint, and opens the chat from it', async () => {
     const widget = await mount(
-      options({ trigger: 'chatbar', hint: 'Questions?', chatbarText: 'Talk to us', chatbarShape: 'pill', chatbarFill: 'gradient', chatbarIcon: 'sparkles', chatbarHideOnOpen: '', chatbarTruncate: '', chatbarHoverZoom: '', chatbarFlat: '' }),
+      options({ trigger: 'chatbar', hint: 'Questions?', chatbarText: 'Talk to us', chatbarShape: 'pill', chatbarFill: 'gradient', chatbarIcon: 'sparkles', chatbarHideOnOpen: '', chatbarTruncate: '', chatbarHoverZoom: '', chatbarFlat: '', chatbarAttention: 'wiggle' }),
     );
     expect(launcherOf(widget)).toBeNull();
     const bar = shadow(widget).querySelector<DsChatbar>('.chatbar')!;
     expect(bar.layout).toBe('bar');
     expect(bar.textContent).toBe('Talk to us');
     expect([bar.shape, bar.fill, bar.icon, bar.hideOnOpen, bar.truncate, bar.hoverZoom, bar.flat]).toEqual(['pill', 'gradient', 'sparkles', true, true, true, true]);
+    expect((bar as DsChatbar & { attention: string }).attention).toBe('wiggle');
     expect(shadow(widget).textContent).not.toContain('Questions?');
     bar.dispatchEvent(new CustomEvent('ds-open-change', { detail: { open: true }, bubbles: true, composed: true }));
     await settle(widget);

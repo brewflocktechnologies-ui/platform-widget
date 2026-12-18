@@ -202,6 +202,8 @@ export interface EmbedChatbar {
   truncate: boolean;
   /** Grows slightly on hover (never under reduced motion). */
   hoverZoom: boolean;
+  /** A short motion on the icon while the chat is closed (three plays; never under reduced motion). */
+  attention: (typeof CHATBAR_CHOICES.attention)[number];
   /** An image (logo or SVG) in the icon's place (https, http only on localhost); empty: the icon. */
   image: string;
 }
@@ -212,6 +214,7 @@ export const CHATBAR_CHOICES = {
   tone: ['surface', 'brand'],
   align: ['start', 'center'],
   fill: ['solid', 'gradient'],
+  attention: ['none', 'pulse', 'bounce', 'float', 'wiggle'],
 } as const;
 
 /** The chat bar's settings without any `data-chatbar-*` (what `readChatbar` gives; tested; literal, like `HINT_DEFAULTS`). */
@@ -229,6 +232,7 @@ export const CHATBAR_DEFAULTS: Readonly<EmbedChatbar> = {
   hideOnOpen: false,
   truncate: false,
   hoverZoom: false,
+  attention: 'none',
   image: '',
 };
 
@@ -628,6 +632,7 @@ function readChatbar(dataset: DOMStringMap): EmbedChatbar {
     hideOnOpen: readFlag(dataset, 'chatbarHideOnOpen', 'data-chatbar-hide-on-open', false),
     truncate: readFlag(dataset, 'chatbarTruncate', 'data-chatbar-truncate', false),
     hoverZoom: readFlag(dataset, 'chatbarHoverZoom', 'data-chatbar-hover-zoom', false),
+    attention: readChoice(dataset, 'chatbarAttention', 'data-chatbar-attention', CHATBAR_CHOICES.attention),
     image: readUrl(dataset, 'chatbarImage', 'data-chatbar-image') ?? '',
   };
 }
