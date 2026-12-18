@@ -1,7 +1,7 @@
 // Local preview server: serves the built widget and the Default design system, no backend.
 //   /embed/v1/*  -> dist/embed/v1  (run `pnpm build` first)
 //   /ds/*        -> the CDN layout: ../platform-tenanthemes/dist/ds when built, else the tenant-themes package, else design-tokens
-//   /            -> dev/index.html
+//   /            -> dev/index.html (and /stage.html -> ../stage.html, the page that loads the stage CDN)
 // With DASHBOARD_ORIGIN=http://localhost:3000, /ds/* and /api/embed/* come from that dashboard instead (its Studio data,
 // for example in MongoDB), so the widget shows what the Studio saved.
 import { createServer } from 'node:http';
@@ -24,6 +24,7 @@ const roots = {
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.woff2': 'font/woff2', '.svg': 'image/svg+xml' };
 
 function find(pathname) {
+  if (pathname === '/stage.html') return join(root, 'stage.html'); // the stage test page lives at the repo root
   for (const [prefix, dirs] of Object.entries(roots)) {
     if (!pathname.startsWith(prefix)) continue;
     for (const dir of [dirs].flat()) {
