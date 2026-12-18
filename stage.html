@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Chat widget: stage test page</title>
+  <style>
+    :root { color-scheme: light dark; }
+    body { margin: 0; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Arial, sans-serif; }
+    header { border-bottom: 1px solid #8884; padding: 14px 24px; font-weight: 600; }
+    main { max-width: 46rem; margin: 0 auto; padding: 40px 24px 120px; }
+    h1 { font-size: 26px; margin: 0 0 12px; }
+    code { background: #8882; padding: 0 4px; border-radius: 4px; }
+    .card { border: 1px solid #8886; border-radius: 8px; padding: 16px 20px; margin: 20px 0; }
+    pre { overflow: auto; background: #8881; padding: 12px; border-radius: 6px; }
+    #status { padding: 8px 12px; border: 1px solid #8886; border-radius: 6px; }
+  </style>
+</head>
+<body>
+  <header>Chat widget: stage test page</header>
+  <main>
+    <h1>Stage test page</h1>
+    <p>For trying a change before production. It always loads the widget from the <strong>stage</strong> CDN (<code>https://widget-stage.brewflock.com</code>), so it never touches production. It is not published to GitHub Pages (only <code>prod/</code> is): open it from a local server, see the README.</p>
+    <div class="card">
+      <p><strong>Query parameters</strong> (all optional; each becomes a <code>data-*</code> attribute on the snippet):</p>
+      <ul>
+        <li><code>?system=&lt;id&gt;</code>: the design system (default <code>platform</code>).</li>
+        <li><code>?trigger=launcher|chatbar|chatcard</code></li>
+        <li><code>?attention=none|pulse|bounce|float|wiggle</code>: the chat bar or card icon motion.</li>
+        <li>Any other <code>?data-foo=bar</code> is passed as <code>data-foo="bar"</code> (for example <code>?data-chatbar-icon=sparkles</code>).</li>
+      </ul>
+      <p>Example: <code>?system=tesla&amp;trigger=chatcard&amp;attention=wiggle&amp;data-chatbar-icon=sparkles</code></p>
+    </div>
+    <p>Settings saved in the Studio for the system are fetched too. The panel opens only from an origin the tenant allowed in the Studio's Embed card, and there is no chat backend, so messages are not delivered.</p>
+    <div id="status">Loading…</div>
+    <p>The snippet in use:</p>
+    <pre id="snippet"></pre>
+  </main>
+
+  <script>
+    const params = new URLSearchParams(location.search);
+    const attrs = { 'data-system': params.get('system') ?? 'platform' };
+    if (params.get('trigger')) attrs['data-trigger'] = params.get('trigger');
+    if (params.get('attention')) attrs['data-chatbar-attention'] = params.get('attention');
+    for (const [key, value] of params) if (key.startsWith('data-') && /^data-[a-z0-9-]+$/.test(key)) attrs[key] = value;
+
+    const tag = document.createElement('script');
+    tag.src = 'https://widget-stage.brewflock.com/embed/v1/loader.js';
+    tag.async = true;
+    for (const [key, value] of Object.entries(attrs)) tag.setAttribute(key, value);
+    tag.onload = () => { document.getElementById('status').textContent = 'Loaded the stage loader. The widget should appear in the bottom corner.'; };
+    tag.onerror = () => { document.getElementById('status').textContent = 'Could not load ' + tag.src + '.'; };
+    document.body.append(tag);
+
+    const shown = Object.entries(attrs).map(([key, value]) => ` ${key}="${value.replace(/[<>"&]/g, (c) => `&#${c.charCodeAt(0)};`)}"`).join('');
+    document.getElementById('snippet').textContent = `<script src="${tag.src}"${shown} async><\/script>`;
+  </script>
+</body>
+</html>
