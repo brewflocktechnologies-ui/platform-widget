@@ -158,7 +158,7 @@ To change the hostnames or the dashboard, edit `wrangler.toml`. To roll back, ru
 ### Test pages
 
 - `dev/index.html`: the local preview. `pnpm build`, then `node dev/serve.mjs` (<http://localhost:5199>, `?system=<id>`). With `DASHBOARD_ORIGIN=http://localhost:3000` the design systems and the Studio's settings come from that dashboard. It does not include the Worker's panel lookup, so it can't show the production load time.
-- `prod/index.html`: loads the widget from the deployed CDN (`?cdn=stage` for stage, `?system=<id>`). It is published to GitHub Pages by `.github/workflows/pages.yml` (on a change to `prod/` on `main`, or by hand) at <https://brewflocktechnologies-ui.github.io/platform-widget/>. For its panel to open, add `https://brewflocktechnologies-ui.github.io` to the tenant's allowed origins in the Studio (that origin is shared by every Pages site of the organisation, so use it for testing only).
+- `prod/google.html` and `prod/amazon.html`: each embeds the widget with the one-line production snippet (`<script src="https://widget.brewflock.com/embed/v1/loader.js" data-system="<id>" async></script>`), no query parameters; `prod/tesla.html` loads it with `?system=<id>` and `?cdn=stage`. They are published to GitHub Pages by `.github/workflows/pages.yml` (on a change to `prod/` on `main`, or by hand) at <https://brewflocktechnologies-ui.github.io/platform-widget/google.html> (and `amazon.html`, `tesla.html`). For its panel to open, add `https://brewflocktechnologies-ui.github.io` to the tenant's allowed origins in the Studio (that origin is shared by every Pages site of the organisation, so use it for testing only).
 
 ## Build and test
 
