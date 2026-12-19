@@ -906,7 +906,7 @@ it('tells core when the visitor types (the panel’s chat-typing), only once the
     expect(posted).not.toHaveBeenCalled();
   });
 
-  it('does nothing for chat messages without core mode (the MVPDS mode is unchanged)', async () => {
+  it('does nothing for chat messages without core mode (legacy mode is unchanged)', async () => {
     const widget = await mount(options());
     const { panel, posted } = await openPanel(widget);
     await fromPanel(widget, panel, { type: 'ready' });
