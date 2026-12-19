@@ -116,7 +116,7 @@ Production runs as one Cloudflare Worker per environment, with no bucket. The bu
 | production | `https://widget.brewflock.com` | `widget-cdn` |
 | stage | `https://widget-stage.brewflock.com` | `widget-cdn-stage` |
 
-Both are Cloudflare Custom Domains on the `brewflock.com` zone and read the same dashboard (`DASHBOARD_ORIGIN` in `wrangler.toml`, now `https://mvpds-gsxp.vercel.app`). The snippet's `src` is `https://widget.brewflock.com/embed/v1/loader.js`.
+Both are Cloudflare Custom Domains on the `brewflock.com` zone and read the same dashboard (`DASHBOARD_ORIGIN` in `wrangler.toml`, now `https://dashboard-theta-six-87.vercel.app`). The snippet's `src` is `https://widget.brewflock.com/embed/v1/loader.js`.
 
 ```
 browser --> Worker (src/worker/index.ts) --+-- /embed/v1/*  the bundled build (dist/), no network
