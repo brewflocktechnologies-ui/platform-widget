@@ -1,11 +1,11 @@
 # platform-widget (`@ds/embed`)
 
-The customer chat widget of the platform: a tiny loader script, an in-page launcher and an iframe conversation panel. It is the embed of the MVPDS design-system platform. It is built from the published packages `@brewflocktechnologies-ui/design-tokens` (runtime and tokens) and `@brewflocktechnologies-ui/lit-components` (the components), installed from GitHub Packages. Its look comes from the design system's tokens, served by the CDN as `ds/<system>/...` (see [Hosting and deploying](#hosting-and-deploying)).
+The customer chat widget of the platform: a tiny loader script, an in-page launcher and an iframe conversation panel. It is the embed of the platform's design-system Studio. It is built from the published packages `@brewflocktechnologies-ui/design-tokens` (runtime and tokens) and `@brewflocktechnologies-ui/lit-components` (the components), installed from GitHub Packages. Its look comes from the design system's tokens, served by the CDN as `ds/<system>/...` (see [Hosting and deploying](#hosting-and-deploying)).
 
 Two modes, chosen by the snippet:
 
 - **Core mode** (`data-widget-key` present): the conversation is real. The widget talks to the customer chat API of platform-core (`/api/v1/chat/widget/**`) and to its realtime service (Centrifugo).
-- **MVPDS mode** (no `data-widget-key`): the original behaviour. A host-signed JWT (`window.dsChat.getToken`) is exchanged at the MVPDS session endpoint and the conversation is local to the panel.
+- **Legacy mode** (no `data-widget-key`): the original behaviour. A host-signed JWT (`window.dsChat.getToken`) is exchanged at the Studio's session endpoint and the conversation is local to the panel.
 
 ## The snippet
 
@@ -28,7 +28,7 @@ Two modes, chosen by the snippet:
 | `data-typing-indicator`, `data-delivery-ticks` | `true` (default) or `false`. Core mode: the agent's typing indicator (and sending the visitor's own typing), and the sent / delivered / seen ticks on the visitor's messages. |
 | `data-mode`, `data-dir`, `data-hint`, `data-greet`, `data-launcher-*`, `data-brand`, `data-agent-name`, ... | Look and feel, as before (see `src/config.ts`). |
 
-`data-widget-key` and `data-api` come from the snippet only: the saved settings of the Studio never replace them. An invalid value is dropped with a console warning (both go together: a key without its API origin, or the reverse, leaves the widget in MVPDS mode).
+`data-widget-key` and `data-api` come from the snippet only: the saved settings of the Studio never replace them. An invalid value is dropped with a console warning (both go together: a key without its API origin, or the reverse, leaves the widget in legacy mode).
 
 Optionally the host page tells the widget who the customer is:
 
@@ -36,7 +36,7 @@ Optionally the host page tells the widget who the customer is:
 window.dsChat = { getToken: async ({ refresh }) => keycloakAccessToken /* or undefined */ };
 ```
 
-In core mode the result is the customer's Keycloak access token. It is sent only to the API, as `Authorization: Bearer`, when the session starts (and renews), never to the panel. No token, or one core refuses, means an anonymous visitor, unless the site requires sign-in (the panel then says "Sign-in required"). In MVPDS mode `getToken` returns the MVPDS JWT as before.
+In core mode the result is the customer's Keycloak access token. It is sent only to the API, as `Authorization: Bearer`, when the session starts (and renews), never to the panel. No token, or one core refuses, means an anonymous visitor, unless the site requires sign-in (the panel then says "Sign-in required"). In legacy mode `getToken` returns the host-signed JWT as before.
 
 ## Architecture
 
@@ -109,14 +109,14 @@ The panel in core mode: a greeting bubble while there is no conversation; under 
 
 ## Hosting and deploying
 
-Production runs as one Cloudflare Worker per environment, with no bucket. The build (`dist/`) is bundled with the Worker as static assets; the design systems come from the **dashboard** (the MVPDS dashboard, on MongoDB), read by the Worker and cached at the edge.
+Production runs as one Cloudflare Worker per environment, with no bucket. The build (`dist/`) is bundled with the Worker as static assets; the design systems come from the **dashboard** (the Studio dashboard, on MongoDB), read by the Worker and cached at the edge.
 
 | Environment | Origin | Worker |
 |---|---|---|
 | production | `https://widget.brewflock.com` | `widget-cdn` |
 | stage | `https://widget-stage.brewflock.com` | `widget-cdn-stage` |
 
-Both are Cloudflare Custom Domains on the `brewflock.com` zone and read the same dashboard (`DASHBOARD_ORIGIN` in `wrangler.toml`, now `https://mvpds-gsxp.vercel.app`). The snippet's `src` is `https://widget.brewflock.com/embed/v1/loader.js`.
+Both are Cloudflare Custom Domains on the `brewflock.com` zone and read the same dashboard (`DASHBOARD_ORIGIN` in `wrangler.toml`, now `https://dashboard-theta-six-87.vercel.app`). The snippet's `src` is `https://widget.brewflock.com/embed/v1/loader.js`.
 
 ```
 browser --> Worker (src/worker/index.ts) --+-- /embed/v1/*  the bundled build (dist/), no network
@@ -180,7 +180,7 @@ The tests use `test/stubs/centrifuge.ts` in place of the real client (`vitest.co
 
 ## Running it locally with the platform
 
-1. This repository no longer links the MVPDS clone: the Default design system is in the `design-tokens` package. Building `@ds/tokens` in `../MVPDS` is needed only if platform-infra's `widget-host` still serves `ds/default/...` from there (check its own docs).
+1. The Default design system is in the `design-tokens` package: nothing else needs to be built or cloned for it. platform-local copies it from `tenant-themes` into `dist/ds` for the local widget host.
 2. Here: `npx pnpm@10.19.0 install && npx pnpm@10.19.0 build`.
 3. In `INFRA/platform-infra`: `bash scripts/up-local.sh --all`, start platform-core and the BFF, `docker compose --profile chat-sim up -d` (this starts `widget-host`, which serves `dist/embed` and the tokens at <http://widget.platform.localhost>, and the test page host), then `node tests/chat-setup.mjs` for a demo tenant, workspace, inbox, widget site and agents.
 4. Open <http://chat-sim.platform.localhost/embed.html?key=KEY> with the site's widget key (the dashboard's Chat setup shows it with the tag to copy). The page's origin must be one of the site's allowed origins.
@@ -191,7 +191,7 @@ Size budget: the launcher chunk is limited to 45 kB gzip (it was 35 kB in the MV
 ## Limits
 
 - The session lives in memory: a page reload starts a new anonymous visitor (a signed-in customer keeps their contact through the Keycloak token). Within one page view the conversation survives closing and reopening the panel.
-- No attachments or images in core mode (core takes text only, up to 8192 bytes): the attach control is hidden. In MVPDS mode they work as before.
+- No attachments or images in core mode (core takes text only, up to 8192 bytes): the attach control is hidden. In legacy mode they work as before.
 - Agents are shown under the brand's `data-agent-name`, not their own names.
 - Before the first opening nothing is read (the session starts on the first open). After it, while the panel is closed the conversation is read every 15 s (or on a realtime push), so the chime and the unread badge work; the page being hidden pauses the reading, and the news is found when it is shown again.
 - The chime needs a user gesture before the browser lets a page make sound: the visitor's opening of the chat is one. A page that blocks audio gets the badge only.

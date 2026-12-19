@@ -1,6 +1,6 @@
 /**
  * The panel's view of the chat session in core mode: what the loader's `chat-session` message means for the
- * composer and the status line. (In the MVPDS mode `./session` decides it.)
+ * composer and the status line. (In the legacy mode `./session` decides it.)
  */
 import type { ChatUnavailableReason, LoaderMessage } from '../protocol';
 
