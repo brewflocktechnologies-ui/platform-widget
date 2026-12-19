@@ -20,12 +20,12 @@ not_found_handling = "none"
 name = "widget-cdn-stage"
 routes = [{ pattern = "widget-stage.brewflock.com", custom_domain = true }]
 [env.stage.vars]
-DASHBOARD_ORIGIN = "https://mvpds-gsxp.vercel.app"
+DASHBOARD_ORIGIN = "https://dashboard-theta-six-87.vercel.app"
 REALTIME_ORIGINS = ""
 
 [env.production]
 name = "widget-cdn"
 routes = [{ pattern = "widget.brewflock.com", custom_domain = true }]
 [env.production.vars]
-DASHBOARD_ORIGIN = "https://mvpds-gsxp.vercel.app"
+DASHBOARD_ORIGIN = "https://dashboard-theta-six-87.vercel.app"
 REALTIME_ORIGINS = ""

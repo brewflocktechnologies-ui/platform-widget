@@ -837,7 +837,7 @@ describe('core mode (the chat backend)', () => {
     expect(composer()!.maxLength).toBe(2000);
   });
 
-  it('keeps the attach control in the MVPDS mode', async () => {
+  it('keeps the attach control in legacy mode', async () => {
     const panel = await startPanel();
     await startChat(panel);
     expect(composer()!.hasAttribute('attachments')).toBe(true);
@@ -1006,7 +1006,7 @@ describe('conversation status in core mode', () => {
     expect(region().textContent).toBe('');
   });
 
-  it('has no conversation status in the MVPDS mode', async () => {
+  it('has no conversation status in legacy mode', async () => {
     const panel = await startPanel();
     await startChat(panel);
     expect($('p.conversation-status')).toBeNull();

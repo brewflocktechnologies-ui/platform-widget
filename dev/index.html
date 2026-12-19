@@ -16,7 +16,7 @@
     <p>The launcher should appear in the bottom-right corner. The widget is the local build (<code>dist/embed/v1</code>), served by <code>node dev/serve.mjs</code>. Add <code>?system=&lt;id&gt;</code> to load another design system. Without <code>DASHBOARD_ORIGIN</code> the systems come from the <code>design-tokens</code> and <code>tenant-themes</code> packages; with it (for example <code>DASHBOARD_ORIGIN=http://localhost:3000 node dev/serve.mjs</code>) they and the Studio's saved settings come from that dashboard. There is no chat backend, so messages won't be delivered.</p>
   </main>
 
-  <!-- MVPDS mode: no data-widget-key, so no platform-core is needed. data-system picks the design system (ds/<id>/current.json). -->
+  <!-- Legacy mode: no data-widget-key, so no platform-core is needed. data-system picks the design system (ds/<id>/current.json). -->
   <script>
     // ?system=acme loads another design system (ds/<id>/current.json).
     const tag = document.createElement('script');

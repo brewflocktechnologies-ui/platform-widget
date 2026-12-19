@@ -5,7 +5,7 @@
  *
  *   in platform-infra:   bash scripts/up-local.sh --all ; docker compose --profile chat-sim up -d
  *                        node tests/chat-setup.mjs            (writes tests/chat-setup.local.json)
- *   in the MVPDS clone:  pnpm tokens          here: pnpm build
+ *   here:                pnpm build
  *   then:                pnpm test:live
  */
 import { expect, test, type FrameLocator } from '@playwright/test';

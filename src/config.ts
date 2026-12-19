@@ -45,7 +45,7 @@ export interface EmbedConfig {
   greeting?: EmbedGreeting;
   /** The chat window (the panel): `data-brand`, `data-welcome-*`, … (see `EmbedChat`). */
   chat: EmbedChat;
-  /** The chat backend (`data-widget-key` and `data-api`); absent: the MVPDS mode (a host-signed JWT, a local conversation). */
+  /** The chat backend (`data-widget-key` and `data-api`); absent: the legacy mode (a host-signed JWT, a local conversation). */
   core?: EmbedCore;
 }
 
