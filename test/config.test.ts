@@ -363,6 +363,7 @@ describe('chat window config (data-brand, data-welcome-*, …)', () => {
       quickReplies: 'Pricing | Talk to sales', typingIndicator: '', deliveryTicks: 'true', sound: 'false', voiceCall: '', videoCall: 'true', prechat: '', postchat: 'true',
     };
     expect(chat(full)).toEqual({
+      ...CHAT_DEFAULTS, // the icon settings: all empty here
       brand: 'Acme', agentName: 'Sarah', presence: 'online', expandable: false, transcript: false, endChat: true,
       endChatMessage: 'End it?', endChatConfirmLabel: 'Yes', endChatCancelLabel: 'No', welcome: false,
       welcomeHeading: 'Welcome', welcomeDescription: 'We reply fast.', welcomeStartHeading: 'Talk to us', welcomeStartLabel: 'Start',

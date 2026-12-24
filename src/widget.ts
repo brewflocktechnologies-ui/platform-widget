@@ -45,12 +45,12 @@ import { property, query, state } from 'lit/decorators.js';
 import { html } from 'lit/static-html.js';
 import { getSystemMode, resolveMode, watchSystemMode } from '@brewflocktechnologies-ui/design-tokens/runtime';
 import { applyEmbedTokens, EMBED_ROOT_CLASS } from '@brewflocktechnologies-ui/design-tokens/runtime/embed';
-import { DsChatbar, DsChatLauncher, DsGreetWindow, isIconName, ScopedElementsMixin, type IconName, type OpenChangeDetail } from '@brewflocktechnologies-ui/lit-components';
+import { DsChatbar, DsChatLauncher, DsGreetWindow, isIconName, ScopedElementsMixin, setIconOverrides, type IconName, type OpenChangeDetail } from '@brewflocktechnologies-ui/lit-components';
 import type { CanonicalTokenMap, ColorMode } from '@brewflocktechnologies-ui/design-tokens';
 import { ChatBridge } from './chat/bridge';
 import { chime } from './chat/chime';
 import { CoreClient } from './chat/client';
-import { isDismissKey, launcherLabel, panelUrl, type EmbedConfig } from './config';
+import { iconOverridesOf, isDismissKey, launcherLabel, panelUrl, type EmbedConfig } from './config';
 import { envelope, isAuthToken, listen, parsePanelMessage, type LoaderMessage, type PanelMessage, type PanelSize } from './protocol';
 
 export const WIDGET_TAG = 'ds-chat-widget-v1';
@@ -202,6 +202,8 @@ export class DsChatWidget extends ScopedElementsMixin(LitElement) {
 
   override connectedCallback(): void {
     super.connectedCallback();
+    // Icons the tenant replaced (data-icon-*), in the launcher, the bar and the greeting; the panel applies the same in its own document.
+    setIconOverrides(iconOverridesOf(this.options.chat));
     const { mode, base } = this.options;
     this.#panelOrigin = new URL(base).origin;
     this.mode = resolveMode(mode, getSystemMode());

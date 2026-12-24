@@ -324,7 +324,33 @@ export const GREET_MAX_DELAY_SEC = 60;
  * names (`agentName` is `data-agent-name`). Copy and features only: its look is the design
  * system's. Absent or empty attributes take `CHAT_DEFAULTS`.
  */
-export interface EmbedChat {
+/**
+ * The registry icons a page can replace everywhere they are drawn (`data-icon-close`, `data-icon-chevron-down`, …):
+ * the same names as `iconNames` of `lit-components` (a test keeps them equal). Kept as a list here because the loader
+ * must not import the library.
+ */
+export const ICON_NAMES = [
+  'alert-circle', 'arrow-up', 'bell', 'camera', 'chat', 'chat-lines', 'check', 'chevron-down', 'close', 'double-check', 'download',
+  'gift', 'heart', 'help-circle', 'image', 'info', 'maximize', 'message-circle', 'message-square', 'minimize', 'more-horizontal',
+  'paperclip', 'phone', 'plus', 'power', 'rotate', 'send', 'smile', 'sparkles', 'star', 'video', 'volume',
+] as const;
+export type IconSettingName = (typeof ICON_NAMES)[number];
+type Pascal<S extends string> = S extends `${infer A}-${infer B}` ? `${Capitalize<A>}${Pascal<B>}` : Capitalize<S>;
+/** `chevron-down` → `iconChevronDown`: the setting's dataset name (the attribute is `data-icon-chevron-down`). */
+export type IconSettingKey = `icon${Pascal<IconSettingName>}`;
+export type IconSettings = { [K in IconSettingKey]: string };
+const pascal = (name: string): string => name.replace(/(?:^|-)([a-z0-9])/g, (_m, c: string) => c.toUpperCase());
+/** The dataset name of an icon's setting: `iconChevronDown`. */
+export const iconSettingKey = (name: IconSettingName): IconSettingKey => `icon${pascal(name)}` as IconSettingKey;
+/** Every icon setting's dataset name, in registry order. */
+export const ICON_SETTING_KEYS: readonly IconSettingKey[] = ICON_NAMES.map(iconSettingKey);
+const NO_ICON_OVERRIDES = Object.fromEntries(ICON_SETTING_KEYS.map((key) => [key, ''])) as IconSettings;
+
+/**
+ * The chat window's settings. The icon settings (`iconClose`, …: `IconSettings`) replace one icon everywhere it is drawn,
+ * in the page and in the chat window, by a registry icon name or an image address (https; http only on localhost).
+ */
+export interface EmbedChat extends IconSettings {
   /** Header heading and panel name; the launcher becomes "Chat with …". */
   brand: string;
   /** Author of the agent's messages, and the header's status. */
@@ -419,6 +445,7 @@ export const CHAT_CHOICES = {
 } as const;
 
 export const CHAT_DEFAULTS: Readonly<EmbedChat> = {
+  ...NO_ICON_OVERRIDES,
   brand: 'Chat',
   agentName: 'Support',
   presence: 'none',
@@ -675,6 +702,8 @@ function readSeconds(dataset: DOMStringMap, key: string, attribute: string, fall
 }
 
 const ICON_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+/** The longest icon setting: an image address. */
+const ICON_VALUE_MAX_LENGTH = 2048;
 
 /** An absolute https URL (http only on localhost); absent or empty: `undefined`. */
 function readUrl(dataset: DOMStringMap, key: string, attribute: string): string | undefined {
@@ -741,6 +770,24 @@ function readGreeting(dataset: DOMStringMap): EmbedGreeting | undefined {
   };
 }
 
+/** A registry icon name or an image address, per icon: absent or empty keeps the built-in icon. */
+function readIconSettings(dataset: DOMStringMap): IconSettings {
+  const settings: Record<string, string> = {};
+  for (const name of ICON_NAMES) {
+    const key = iconSettingKey(name);
+    const attribute = `data-icon-${name}`;
+    const value = (dataset[key] ?? '').trim();
+    if (value.length > ICON_VALUE_MAX_LENGTH) throw new Error(`[ds-chat] ${attribute} is longer than ${ICON_VALUE_MAX_LENGTH} characters`);
+    settings[key] = !value || ICON_NAME.test(value) ? value : (readUrl(dataset, key, attribute) ?? '');
+  }
+  return settings as IconSettings;
+}
+
+/** The icon settings that are set, as `{ registry name: replacement }` for `setIconOverrides`. */
+export function iconOverridesOf(chat: Partial<IconSettings>): Record<string, string> {
+  return Object.fromEntries(ICON_NAMES.flatMap((name) => { const value = chat[iconSettingKey(name)]; return value ? [[name, value]] : []; }));
+}
+
 /** Trimmed text with a default for absent or empty. */
 const readCopy = (dataset: DOMStringMap, key: keyof EmbedChat, attribute: string, max: number) =>
   readText(dataset, key, attribute, max) || (CHAT_DEFAULTS[key] as string);
@@ -800,6 +847,7 @@ export function readChat(dataset: DOMStringMap): EmbedChat {
     videoCall: readFlag(dataset, 'videoCall', 'data-video-call', false),
     prechat: readFlag(dataset, 'prechat', 'data-prechat', false),
     postchat: readFlag(dataset, 'postchat', 'data-postchat', false),
+    ...readIconSettings(dataset),
   };
 }
 
