@@ -12,8 +12,8 @@ importers:
         specifier: ^0.1.0
         version: 0.1.0
       '@brewflocktechnologies-ui/lit-components':
-        specifier: ^0.2.0
-        version: 0.2.0(lit@3.3.3)
+        specifier: ^0.3.0
+        version: 0.3.0(lit@3.3.3)
       centrifuge:
         specifier: 5.8.0
         version: 5.8.0
@@ -86,8 +86,8 @@ packages:
     resolution: {integrity: sha512-q+tkm5Hc3iFHrTEhOB7TFctAQ3wDLV6AE8tAJolp7TbIvymMqn+KrwLX1NKBYu8UYLgJYfZSBHpAtQfk35xl/g==, tarball: https://npm.pkg.github.com/download/@brewflocktechnologies-ui/design-tokens/0.1.0/925daa2ed1e8788610bcbbdd51c625e316335de9}
     engines: {node: '>=22.18'}
 
-  '@brewflocktechnologies-ui/lit-components@0.2.0':
-    resolution: {integrity: sha512-CJsamlZdLHv/Qcm2s5yveYEX6r3bp7lHLjwyub6Ak9dCrDAtW2DesNXBS84u3pXoWVrwApwKxMekahyyAw68UA==, tarball: https://npm.pkg.github.com/download/@brewflocktechnologies-ui/lit-components/0.2.0/39116996f458e2a54c2f6c0a1fff41a6a80d3b25}
+  '@brewflocktechnologies-ui/lit-components@0.3.0':
+    resolution: {integrity: sha512-uRG4wHddfYn6UWgaUoEFZrco5oOscy7j6Pn3EchYkN2FI+v6Tw/Q+F64wSW2c0MABN8TdUKwsZsZjW74fvV1GQ==, tarball: https://npm.pkg.github.com/download/@brewflocktechnologies-ui/lit-components/0.3.0/bd81f870d4cbda99aca7653d1b59fc5fc3f112a9}
     engines: {node: '>=22.18'}
     peerDependencies:
       lit: ^3.3.3
@@ -1717,7 +1717,7 @@ snapshots:
       culori: 4.0.2
       style-dictionary: 5.8.1
 
-  '@brewflocktechnologies-ui/lit-components@0.2.0(lit@3.3.3)':
+  '@brewflocktechnologies-ui/lit-components@0.3.0(lit@3.3.3)':
     dependencies:
       lit: 3.3.3
 
