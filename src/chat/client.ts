@@ -70,7 +70,7 @@ const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'obj
 const str = (v: unknown): string => (typeof v === 'string' ? v : '');
 const count = (v: unknown): number => (typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? v : 0);
 const instant = (v: unknown): number => {
-  const at = typeof v === 'string' ? Date.parse(v) : NaN;
+  const at = typeof v === 'string' ? Date.parse(v) : Number.NaN;
   return Number.isNaN(at) ? Date.now() : at;
 };
 
