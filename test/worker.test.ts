@@ -68,11 +68,16 @@ describe('design systems and fonts (from the dashboard)', () => {
     stubThemes(404);
     expect((await get('/ds/nope/current.json')).status).toBe(404);
     stubThemes(500);
-    const bad = await get('/ds/google/current.json');
+    const quietLog = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const bad = await get('/fonts/google/abc.woff2');
+    quietLog.mockRestore();
     expect(bad.status).toBe(502);
     expect(bad.headers.get('cache-control')).toBe('no-store');
+    // A font has no fallback: an unreachable dashboard is a 502 (a design gets the default design: see the outage tests below).
     vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('down'); }));
-    expect((await get('/ds/google/current.json')).status).toBe(502);
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    expect((await get('/fonts/google/abc.woff2')).status).toBe(502);
+    log.mockRestore();
   });
 
   it('does not forward paths that are not canonical', async () => {
@@ -170,5 +175,76 @@ describe('/api/embed/config (the Studio\'s saved widget settings)', () => {
     dashboardJson({});
     expect((await get('/api/embed/session')).status).toBe(404);
     expect((await get('/api/embed/token')).status).toBe(404);
+  });
+});
+
+describe('the dashboard or its database is down: the default design, a log and an alert', () => {
+  const down = (status?: number) => vi.stubGlobal('fetch', vi.fn(async () => { if (status === undefined) throw new Error('connect ECONNREFUSED'); return new Response('boom', { status }); }));
+  const quiet = () => vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+  it.each([undefined, 500, 503])('serves the default design for a tenant when the dashboard answers %s', async (status) => {
+    down(status);
+    const log = quiet();
+    const pointer = await get('/ds/nexora/current.json');
+    expect(pointer.status).toBe(200);
+    expect(pointer.headers.get('cache-control')).toBe('no-store');
+    expect(pointer.headers.get('x-design-fallback')).toBe('default');
+    const { version } = (await pointer.json()) as { version: string };
+    expect(version).toMatch(/^\d+\.\d+\.\d+$/);
+    const css = await get(`/ds/nexora/${version}/tokens.css`);
+    const text = await css.text();
+    expect(css.headers.get('cache-control')).toBe('no-store');
+    expect(text).toContain('--ds-color-brand-background');
+    expect(text).toContain('data-ds-system="nexora"');
+    expect(text).not.toContain('data-ds-system="default"');
+    const tokens = (await (await get(`/ds/nexora/${version}/tokens.json`)).json()) as Record<string, unknown>;
+    expect(Object.keys(tokens)).toEqual(expect.arrayContaining(['light', 'dark']));
+    expect(((await (await get(`/ds/nexora/${version}/manifest.json`)).json()) as { id: string }).id).toBe('nexora');
+    expect(log).toHaveBeenCalled();
+    expect(JSON.parse(String(log.mock.calls[0]![0]))).toMatchObject({ level: 'error', event: 'dashboard_unavailable' });
+    log.mockRestore();
+  });
+
+  it('does not replace a 404 (an unknown system) or a font with the default design', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('x', { status: 404 })));
+    expect((await get('/ds/nexora/current.json')).status).toBe(404);
+    down(500);
+    const log = quiet();
+    expect((await get('/fonts/nexora/abc.woff2')).status).toBe(502);
+    log.mockRestore();
+  });
+
+  it('tells the developers through the webhook, at most once a minute', async () => {
+    const sent: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === 'https://hooks.example/alert') { sent.push(String(init?.body)); return new Response('ok'); }
+      return new Response('boom', { status: 500 });
+    }));
+    const log = quiet();
+    const waited: Promise<unknown>[] = [];
+    const ctx = { waitUntil: (p: Promise<unknown>) => void waited.push(p) };
+    const e = env({ ALERT_WEBHOOK_URL: 'https://hooks.example/alert' });
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2030-01-01T00:00:00Z'));
+    await worker.fetch(new Request('https://cdn.example/ds/nexora/current.json'), e, ctx);
+    await worker.fetch(new Request('https://cdn.example/ds/nexora/current.json'), e, ctx);
+    await Promise.all(waited);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toContain('database is down');
+    vi.setSystemTime(new Date('2030-01-01T00:02:00Z'));
+    await worker.fetch(new Request('https://cdn.example/ds/nexora/current.json'), e, ctx);
+    await Promise.all(waited);
+    expect(sent).toHaveLength(2);
+    vi.useRealTimers();
+    log.mockRestore();
+  });
+
+  it('logs a failed settings lookup and the panel still fails closed', async () => {
+    down(500);
+    const log = quiet();
+    expect((await get('/api/embed/config?system=nexora')).status).toBe(502);
+    expect(await lookupFrameAncestors(env(), 'nexora')).toBe("'none'");
+    expect(log.mock.calls.length).toBeGreaterThanOrEqual(2);
+    log.mockRestore();
   });
 });
