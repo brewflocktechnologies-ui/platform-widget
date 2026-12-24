@@ -8,6 +8,20 @@
     body { font: 16px/1.5 system-ui, sans-serif; margin: 0; padding: 2rem; color: #1b1b1f; background: #f6f6f9; }
     main { max-width: 42rem; }
     code { background: #e6e6ee; padding: 0 .3em; border-radius: 4px; }
+    .tenants { position: fixed; top: 1rem; right: 1rem; z-index: 10; display: flex; flex-direction: column; align-items: flex-end; font: inherit; }
+    .tenants [hidden] { display: none; }
+    .tenants > button { font: inherit; font-weight: 600; padding: .5rem .9rem; border: 1px solid #c9c9d6; border-radius: 8px; background: #fff; color: inherit; cursor: pointer; }
+    .tenants > button:hover { background: #ececf4; }
+    .tenants > button:focus-visible, .tenants li button:focus-visible { outline: 3px solid #4f46e5; outline-offset: 2px; }
+    .tenants section { margin-top: .5rem; width: min(22rem, calc(100vw - 2rem)); max-height: min(70vh, 32rem); overflow: auto; padding: .75rem; border: 1px solid #c9c9d6; border-radius: 10px; background: #fff; box-shadow: 0 8px 24px rgb(0 0 0 / .12); }
+    .tenants h2 { margin: .5rem 0 .25rem; font-size: .95rem; }
+    .tenants h2 small { font-weight: 400; color: #5b5b6b; }
+    .tenants ul { list-style: none; margin: 0; padding: 0; }
+    .tenants li button { display: flex; width: 100%; justify-content: space-between; gap: .5rem; font: inherit; text-align: left; padding: .4rem .6rem; border: 0; border-radius: 6px; background: none; color: inherit; cursor: pointer; }
+    .tenants li button:hover { background: #ececf4; }
+    .tenants li button[aria-current="true"] { background: #e0e0fb; font-weight: 600; }
+    .tenants li button span:last-child { color: #5b5b6b; font-size: .8rem; }
+    .tenants p { margin: .25rem 0; font-size: .85rem; color: #5b5b6b; }
   </style>
 </head>
 <body>
@@ -15,6 +29,12 @@
     <h1>Chat widget: local preview</h1>
     <p>The launcher should appear in the bottom-right corner. The widget is the local build (<code>dist/embed/v1</code>), served by <code>node dev/serve.mjs</code>. Add <code>?system=&lt;id&gt;</code> to load another design system. Without <code>DASHBOARD_ORIGIN</code> the systems come from the <code>design-tokens</code> and <code>tenant-themes</code> packages; with it (for example <code>DASHBOARD_ORIGIN=http://localhost:3000 node dev/serve.mjs</code>) they and the Studio's saved settings come from that dashboard. There is no chat backend, so messages won't be delivered.</p>
   </main>
+
+  <!-- Lists every published design system, grouped by tenant; choosing one reloads the page with ?system=<id>, because the loader boots once per page. -->
+  <div class="tenants">
+    <button type="button" id="tenants-toggle" aria-expanded="false" aria-controls="tenants-panel">Tenants</button>
+    <section id="tenants-panel" aria-label="Tenants and their design systems" hidden></section>
+  </div>
 
   <!-- Legacy mode: no data-widget-key, so no platform-core is needed. data-system picks the design system (ds/<id>/current.json). -->
   <script>
@@ -24,6 +44,43 @@
     tag.async = true;
     Object.assign(tag.dataset, { system: new URLSearchParams(location.search).get('system') ?? 'default', mode: 'system', dir: 'ltr', hint: 'Hi! Need a hand?' });
     document.body.append(tag);
+
+    const toggle = document.getElementById('tenants-toggle');
+    const panel = document.getElementById('tenants-panel');
+    const current = new URLSearchParams(location.search).get('system') ?? 'default';
+    let loaded = false;
+    const el = (name, props = {}, ...kids) => { const node = Object.assign(document.createElement(name), props); node.append(...kids); return node; };
+    async function render() {
+      panel.replaceChildren(el('p', { textContent: 'Loading tenants…' }));
+      try {
+        const response = await fetch('/dev/systems');
+        if (!response.ok) throw new Error('old-server');
+        const { groups, note } = await response.json();
+        panel.replaceChildren();
+        if (note) panel.append(el('p', { textContent: note }));
+        for (const group of groups) {
+          panel.append(el('h2', {}, group.name, ...(group.host ? [' ', el('small', { textContent: group.host })] : [])));
+          const list = el('ul');
+          for (const system of group.systems) {
+            const choose = el('button', { type: 'button' }, el('span', { textContent: system.label }), el('span', { textContent: system.id }));
+            choose.setAttribute('aria-current', String(system.id === current));
+            choose.addEventListener('click', () => { location.search = '?system=' + encodeURIComponent(system.id); });
+            list.append(el('li', {}, choose));
+          }
+          panel.append(list);
+        }
+        if (!groups.length) panel.append(el('p', { textContent: 'No published design systems found.' }));
+      } catch {
+        panel.replaceChildren(el('p', { textContent: 'The tenant list could not be loaded. This server is probably an older run of dev/serve.mjs: stop it and start it again.' }));
+      }
+    }
+    function setOpen(open) {
+      panel.hidden = !open;
+      toggle.setAttribute('aria-expanded', String(open));
+      if (open && !loaded) { loaded = true; render(); }
+    }
+    toggle.addEventListener('click', () => setOpen(panel.hidden));
+    document.addEventListener('keydown', (event) => { if (event.key === 'Escape' && !panel.hidden) { setOpen(false); toggle.focus(); } });
   </script>
 </body>
 </html>
