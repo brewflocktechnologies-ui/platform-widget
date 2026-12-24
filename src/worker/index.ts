@@ -191,6 +191,8 @@ async function theme(request: Request, env: WorkerEnv, ctx: WorkerContext | unde
   try {
     upstream = await fetch(dashboard(env, path), {
       headers: { accept: request.headers.get('accept') ?? '*/*' },
+      // A dashboard whose database is down answers only after its own timeout (about 10 s): the default design is served first.
+      signal: AbortSignal.timeout(LOOKUP_TIMEOUT_MS),
       // Cache only good answers: files by version are immutable, the pointer moves on publish. A 404 or an error is never kept.
       cf: { cacheTtlByStatus: { '200-299': isPointer(path) ? 60 : 31536000, '300-599': 0 } },
     } as RequestInit);

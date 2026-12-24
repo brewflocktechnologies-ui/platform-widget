@@ -205,6 +205,31 @@ describe('the dashboard or its database is down: the default design, a log and a
     log.mockRestore();
   });
 
+  it('gives up on a dashboard that does not answer within 3 seconds and serves the default design', async () => {
+    vi.stubGlobal('fetch', vi.fn((_url: string, init?: RequestInit) => new Promise<Response>((_resolve, reject) => init?.signal?.addEventListener('abort', () => reject(init.signal!.reason)))));
+    const log = quiet();
+    vi.useFakeTimers();
+    const pending = get('/ds/nexora/current.json');
+    await vi.advanceTimersByTimeAsync(3100);
+    const response = await pending;
+    vi.useRealTimers();
+    expect(response.status).toBe(200);
+    expect(response.headers.get('x-design-fallback')).toBe('default');
+    expect(log).toHaveBeenCalled();
+    log.mockRestore();
+  });
+
+  it('the bundled default design is the installed tenant-themes one (run `pnpm build` after updating the package)', async () => {
+    const { readFileSync } = await import('node:fs');
+    const dir = 'node_modules/@brewflocktechnologies-ui/tenant-themes/dist/ds/default';
+    const { version } = JSON.parse(readFileSync(`${dir}/current.json`, 'utf8')) as { version: string };
+    const bundled = await import('../src/worker/fallback-design');
+    expect(bundled.FALLBACK_VERSION).toBe(version);
+    expect(bundled.FALLBACK_TOKENS_CSS).toBe(readFileSync(`${dir}/${version}/tokens.css`, 'utf8'));
+    expect(bundled.FALLBACK_TOKENS_JSON).toBe(readFileSync(`${dir}/${version}/tokens.json`, 'utf8'));
+    expect(bundled.FALLBACK_MANIFEST_JSON).toBe(readFileSync(`${dir}/${version}/manifest.json`, 'utf8'));
+  });
+
   it('does not replace a 404 (an unknown system) or a font with the default design', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response('x', { status: 404 })));
     expect((await get('/ds/nexora/current.json')).status).toBe(404);
