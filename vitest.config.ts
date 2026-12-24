@@ -9,5 +9,7 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     include: ['test/**/*.test.ts'],
+    // `vitest run --coverage` writes coverage/lcov.info for SonarQube (sonar-project.local.properties).
+    coverage: { provider: 'v8', include: ['src/**'], reporter: ['lcov', 'text-summary'] },
   },
 });
