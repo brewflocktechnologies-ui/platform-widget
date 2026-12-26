@@ -26,6 +26,12 @@ body {
   min-block-size: 0;
 }
 
+/* data-window-flat: the welcome card's shadows are the shadow.8 and shadow.16 tokens, set to none on the card. */
+ds-welcome-card[data-flat] {
+  --ds-shadow-8: 0 0 0 transparent;
+  --ds-shadow-16: 0 0 0 transparent;
+}
+
 .panel > ds-chat-panel::part(panel) {
   border-style: none;
   box-shadow: none;
