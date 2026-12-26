@@ -481,6 +481,7 @@ function start(params: PanelParams): void {
           icon=${welcomeIcon}
           heading-size=${chat.welcomeHeadingSize}
           ?clamp=${chat.welcomeClamp}
+          ?data-flat=${chat.windowFlat}
           start-icon=${welcomeStartIcon}
           .avatars=${team}
           avatars-label=${team.length ? `${chat.brand} team` : ''}

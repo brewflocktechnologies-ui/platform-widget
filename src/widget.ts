@@ -103,6 +103,10 @@ export class DsChatWidget extends ScopedElementsMixin(LitElement) {
     .dock[data-corner='top-start'] {
       flex-direction: column-reverse;
     }
+    /* data-launcher-flat: the launcher's only shadow is the shadow.16 token, so it is set to none on this element. */
+    .launcher[data-flat] {
+      --ds-shadow-16: 0 0 0 transparent;
+    }
     .dock > * {
       flex-shrink: 0;
       pointer-events: auto;
@@ -118,6 +122,10 @@ export class DsChatWidget extends ScopedElementsMixin(LitElement) {
       border-radius: var(--ds-radius-surface);
       box-shadow: var(--ds-shadow-16);
       background-color: var(--ds-color-surface-canvas);
+    }
+    /* data-window-flat: the frame's shadow (the welcome card's is dropped inside the panel). */
+    .dock > .panel[data-flat] {
+      box-shadow: none;
     }
     /* Expanded is wider only: the height stays, as in ds-chat-panel's own expanded state. */
     .dock > .panel[data-size='large'] {
@@ -294,6 +302,7 @@ export class DsChatWidget extends ScopedElementsMixin(LitElement) {
               title=${this.#label}
               src=${this.panelSrc}
               data-size=${this.panelSize}
+              ?data-flat=${this.options.chat.windowFlat}
               ?hidden=${!(this.open && this.panelReady)}
             ></iframe>`
           : nothing}
@@ -306,10 +315,11 @@ export class DsChatWidget extends ScopedElementsMixin(LitElement) {
     if (this.options.layout.trigger !== 'launcher') return this.#renderChatbar();
     const launcher = this.scopedTag('ds-chat-launcher');
     const hint = this.hintRetired ? undefined : this.options.hint;
-    const { size, shape, ring, hideOnOpen, hoverDots, attention, openIcon, image, iconFill } = this.options.launcher;
+    const { size, shape, ring, hideOnOpen, hoverDots, flat, attention, openIcon, image, iconFill } = this.options.launcher;
     const { placement, tone, pulse } = this.options.badge;
     return html`<${launcher}
       class="trigger launcher"
+      ?data-flat=${flat}
       .label=${this.#label}
       .open=${this.open}
       .size=${size}

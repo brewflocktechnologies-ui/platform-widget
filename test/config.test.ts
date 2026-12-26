@@ -64,6 +64,7 @@ describe('loader config (data-* attributes)', () => {
       launcherRing: 'hover',
       launcherHideOnOpen: '',
       launcherHoverDots: 'true',
+      launcherFlat: '',
       launcherAttention: 'wiggle',
       launcherIcon: 'help-circle',
       launcherOpenIcon: 'chevron-down',
@@ -76,6 +77,7 @@ describe('loader config (data-* attributes)', () => {
       ring: 'hover',
       hideOnOpen: true,
       hoverDots: true,
+      flat: true,
       attention: 'wiggle',
       icon: 'help-circle',
       openIcon: 'chevron-down',
@@ -88,6 +90,7 @@ describe('loader config (data-* attributes)', () => {
     expect(() => readEmbedConfig({ system: 'acme', launcherSize: 'xl' })).toThrow('[ds-chat] invalid data-launcher-size "xl" (md, sm, lg)');
     expect(() => readEmbedConfig({ system: 'acme', launcherRing: 'glow' })).toThrow(/data-launcher-ring/);
     expect(() => readEmbedConfig({ system: 'acme', launcherHoverDots: 'yes' })).toThrow(/data-launcher-hover-dots/);
+    expect(() => readEmbedConfig({ system: 'acme', launcherFlat: 'yes' })).toThrow(/data-launcher-flat/);
     expect(() => readEmbedConfig({ system: 'acme', launcherIcon: '<svg>' })).toThrow(/data-launcher-icon/);
   });
 
@@ -358,7 +361,7 @@ describe('chat window config (data-brand, data-welcome-*, …)', () => {
       welcomeTop: '#0095FF', welcomeBottom: '#7ed0ff', welcomeTopDark: '#003a66', welcomeBottomDark: '#0f5e99',
       welcomeIcon: 'sparkles', welcomeHeadingSize: 'lg', welcomeStartIcon: 'arrow-up', consent: 'By chatting you agree.',
       placeholder: 'Ask away', attachments: 'false', emoji: 'false', sendIcon: 'arrow-up', poweredBy: 'Acme',
-      poweredByLink: 'https://acme.example/about', welcomeClamp: '', maxLength: '500',
+      poweredByLink: 'https://acme.example/about', welcomeClamp: '', windowFlat: '', maxLength: '500',
       welcomeLogo: 'https://acme.example/logo.svg', welcomeTeam: ' Sarah Chen | Omar Haddad |', welcomeTeamPhotos: 'https://acme.example/sarah.jpg',
       quickReplies: 'Pricing | Talk to sales', typingIndicator: '', deliveryTicks: 'true', sound: 'false', voiceCall: '', videoCall: 'true', prechat: '', postchat: 'true',
     };
@@ -371,7 +374,7 @@ describe('chat window config (data-brand, data-welcome-*, …)', () => {
       welcomeTop: '#0095ff', welcomeBottom: '#7ed0ff', welcomeTopDark: '#003a66', welcomeBottomDark: '#0f5e99',
       welcomeIcon: 'sparkles', welcomeHeadingSize: 'lg', welcomeStartIcon: 'arrow-up', consent: 'By chatting you agree.',
       placeholder: 'Ask away', attachments: false, emoji: false, sendIcon: 'arrow-up', poweredBy: 'Acme',
-      poweredByLink: 'https://acme.example/about', welcomeClamp: true, maxLength: 500,
+      poweredByLink: 'https://acme.example/about', welcomeClamp: true, windowFlat: true, maxLength: 500,
       welcomeLogo: 'https://acme.example/logo.svg', welcomeTeam: 'Sarah Chen|Omar Haddad', welcomeTeamPhotos: 'https://acme.example/sarah.jpg',
       quickReplies: 'Pricing|Talk to sales', typingIndicator: true, deliveryTicks: true, sound: false, voiceCall: true, videoCall: true, prechat: true, postchat: true,
     });
@@ -469,6 +472,7 @@ describe('chat window config (data-brand, data-welcome-*, …)', () => {
     [{ maxLength: '12.5' }, /whole number/],
     [{ maxLength: String(CHAT_MAX_MESSAGE_LENGTH + 1) }, /data-max-length/],
     [{ welcomeClamp: 'yes' }, /data-welcome-clamp/],
+    [{ windowFlat: 'yes' }, /data-window-flat/],
     [{ welcomeLogo: 'data:image/png;base64,AAAA' }, /data-welcome-logo/],
     [{ welcomeTeam: 'a|b|c|d|e|f' }, /more than 5 items/],
     [{ welcomeTeam: 'x'.repeat(CHAT_NAME_MAX_LENGTH + 1) }, /data-welcome-team/],
@@ -519,6 +523,7 @@ describe('widget attributes (the Studio snippet)', () => {
       ring: 'always',
       hideOnOpen: true,
       hoverDots: true,
+      flat: true,
       attention: 'pulse',
       icon: 'help-circle',
       openIcon: 'chevron-down',
@@ -553,6 +558,7 @@ describe('widget attributes (the Studio snippet)', () => {
       attachments: false,
       poweredByLink: 'https://acme.example/',
       welcomeClamp: true,
+      windowFlat: true,
       maxLength: 300,
       welcomeLogo: 'https://acme.example/logo.svg',
       welcomeTeam: 'Sarah Chen|Omar Haddad',

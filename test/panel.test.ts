@@ -271,6 +271,11 @@ describe('host messages and the session', () => {
     expect(composer()!.maxLength).toBe(280);
   });
 
+  it('drops the welcome card’s shadow when asked (data-window-flat)', async () => {
+    await startPanel({ query: { windowFlat: 'true' } });
+    expect($('ds-welcome-card')!.hasAttribute('data-flat')).toBe(true);
+  });
+
   it('sets no limits by default', async () => {
     const panel = await startPanel();
     expect($('ds-welcome-card')!.hasAttribute('clamp')).toBe(false);
