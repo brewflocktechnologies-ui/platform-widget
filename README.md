@@ -151,7 +151,7 @@ The panel iframe is created hidden, once, before the visitor opens the chat: on 
 
 Manual only: **Actions, Deploy, Run workflow**, pick the branch and the environment. The job installs (from GitHub Packages), type-checks, builds, runs the tests and size limits, then `wrangler deploy --env stage|production`. Stage can be deployed from any branch (use it to try a change); deploy production from `main`.
 
-Needed once, per environment (Settings, Environments): the secret `CF_API_TOKEN` (permissions Workers Scripts: Edit and Workers Routes: Edit) and the variable `CF_ACCOUNT_ID`. The workflow also needs read access to the three GitHub Packages (`design-tokens`, `lit-components`, `tenant-themes`): each package's "Manage Actions access" must list this repository. The first deploy of a hostname creates its DNS record and certificate, so none may exist already. Never put a token in a file.
+Needed once, per environment (Settings, Environments): the secret `CF_API_TOKEN` (permissions Workers Scripts: Edit and Workers Routes: Edit) and the variable `CF_ACCOUNT_ID`. The workflow also needs read access to the two GitHub Packages (`design-tokens`, `lit-components`): each package's "Manage Actions access" must list this repository. The first deploy of a hostname creates its DNS record and certificate, so none may exist already. Never put a token in a file.
 
 To change the hostnames or the dashboard, edit `wrangler.toml`. To roll back, run Deploy again from the previous commit.
 
@@ -180,7 +180,7 @@ The tests use `test/stubs/centrifuge.ts` in place of the real client (`vitest.co
 
 ## Running it locally with the platform
 
-1. The Default design system is in the `design-tokens` package: nothing else needs to be built or cloned for it. platform-local copies it from `tenant-themes` into `dist/ds` for the local widget host.
+1. The Default design system is in the `design-tokens` package: nothing else needs to be built or cloned for it. `node dev/serve.mjs` serves it (and its font) straight from the package; platform-local copies it from there into `dist/ds` for the local widget host.
 2. Here: `npx pnpm@10.19.0 install && npx pnpm@10.19.0 build`.
 3. In `INFRA/platform-infra`: `bash scripts/up-local.sh --all`, start platform-core and the BFF, `docker compose --profile chat-sim up -d` (this starts `widget-host`, which serves `dist/embed` and the tokens at <http://widget.platform.localhost>, and the test page host), then `node tests/chat-setup.mjs` for a demo tenant, workspace, inbox, widget site and agents.
 4. Open <http://chat-sim.platform.localhost/embed.html?key=KEY> with the site's widget key (the dashboard's Chat setup shows it with the tag to copy). The page's origin must be one of the site's allowed origins.

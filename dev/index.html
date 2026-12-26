@@ -27,7 +27,7 @@
 <body>
   <main>
     <h1>Chat widget: local preview</h1>
-    <p>The launcher should appear in the bottom-right corner. The widget is the local build (<code>dist/embed/v1</code>), served by <code>node dev/serve.mjs</code>. Add <code>?system=&lt;id&gt;</code> to load another design system. Without <code>DASHBOARD_ORIGIN</code> the systems come from the <code>design-tokens</code> and <code>tenant-themes</code> packages; with it (for example <code>DASHBOARD_ORIGIN=http://localhost:3000 node dev/serve.mjs</code>) they and the Studio's saved settings come from that dashboard. There is no chat backend, so messages won't be delivered.</p>
+    <p>The launcher should appear in the bottom-right corner. The widget is the local build (<code>dist/embed/v1</code>), served by <code>node dev/serve.mjs</code>. Add <code>?system=&lt;id&gt;</code> to load another design system. Without <code>DASHBOARD_ORIGIN</code> only the Default system is served, from the <code>design-tokens</code> package; with it (for example <code>DASHBOARD_ORIGIN=http://localhost:3000 node dev/serve.mjs</code>) they and the Studio's saved settings come from that dashboard. There is no chat backend, so messages won't be delivered.</p>
   </main>
 
   <!-- Lists every published design system, grouped by tenant; choosing one reloads the page with ?system=<id>, because the loader boots once per page. -->
@@ -38,7 +38,7 @@
 
   <!-- Legacy mode: no data-widget-key, so no platform-core is needed. data-system picks the design system (ds/<id>/current.json). -->
   <script>
-    // ?system=acme loads another design system (ds/<id>/current.json).
+    // ?system=<id> loads another design system (ds/<id>/current.json), from a dashboard (DASHBOARD_ORIGIN).
     const tag = document.createElement('script');
     tag.src = '/embed/v1/loader.js';
     tag.async = true;
