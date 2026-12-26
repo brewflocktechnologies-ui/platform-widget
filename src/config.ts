@@ -116,6 +116,8 @@ export interface EmbedLauncher {
   hideOnOpen: boolean;
   /** Three moving dots replace the icon while the pointer is over the closed launcher. */
   hoverDots: boolean;
+  /** No shadow under the launcher (its ring, if any, stays). */
+  flat: boolean;
   /** A short motion that plays three times after load (never under reduced motion). */
   attention: (typeof LAUNCHER_CHOICES.attention)[number];
   /** Registry icon name for the closed launcher (checked against the registry by the widget); empty: the built-in chat bubble. */
@@ -144,6 +146,7 @@ export const LAUNCHER_DEFAULTS: Readonly<EmbedLauncher> = {
   ring: 'none',
   hideOnOpen: false,
   hoverDots: false,
+  flat: false,
   attention: 'none',
   icon: '',
   openIcon: 'close',
@@ -381,6 +384,8 @@ export interface EmbedChat extends IconSettings {
   welcomeStartIcon: string;
   /** The welcome heading at most three lines and the description at most two, ending in …. */
   welcomeClamp: boolean;
+  /** No shadow on the chat window's frame and on the welcome card (the conversation's menus and popups keep theirs). */
+  windowFlat: boolean;
   /** An image in the welcome card's logo place, instead of the icon (https, http only on localhost); empty: the icon. */
   welcomeLogo: string;
   /** The welcome card's brand fill: the layered gradient, or one plain colour. */
@@ -467,6 +472,7 @@ export const CHAT_DEFAULTS: Readonly<EmbedChat> = {
   welcomeHeadingSize: 'md',
   welcomeStartIcon: 'send',
   welcomeClamp: false,
+  windowFlat: false,
   welcomeLogo: '',
   welcomeFill: 'gradient',
   welcomeColors: 'system',
@@ -629,6 +635,7 @@ function readLauncher(dataset: DOMStringMap): EmbedLauncher {
     ring: readChoice(dataset, 'launcherRing', 'data-launcher-ring', LAUNCHER_CHOICES.ring),
     hideOnOpen: readFlag(dataset, 'launcherHideOnOpen', 'data-launcher-hide-on-open', false),
     hoverDots: readFlag(dataset, 'launcherHoverDots', 'data-launcher-hover-dots', false),
+    flat: readFlag(dataset, 'launcherFlat', 'data-launcher-flat', false),
     attention: readChoice(dataset, 'launcherAttention', 'data-launcher-attention', LAUNCHER_CHOICES.attention),
     icon: readIconName(dataset, 'launcherIcon', 'data-launcher-icon', ''),
     openIcon: readChoice(dataset, 'launcherOpenIcon', 'data-launcher-open-icon', LAUNCHER_CHOICES.openIcon),
@@ -821,6 +828,7 @@ export function readChat(dataset: DOMStringMap): EmbedChat {
     welcomeHeadingSize: readChoice(dataset, 'welcomeHeadingSize', 'data-welcome-heading-size', CHAT_CHOICES.welcomeHeadingSize),
     welcomeStartIcon: readIconName(dataset, 'welcomeStartIcon', 'data-welcome-start-icon', 'send'),
     welcomeClamp: readFlag(dataset, 'welcomeClamp', 'data-welcome-clamp', false),
+    windowFlat: readFlag(dataset, 'windowFlat', 'data-window-flat', false),
     welcomeLogo: readUrl(dataset, 'welcomeLogo', 'data-welcome-logo') ?? '',
     // `bands` (an earlier fill, now gone) reads as the gradient, so a snippet pasted before keeps working.
     welcomeFill: dataset.welcomeFill === 'bands' ? 'gradient' : readChoice(dataset, 'welcomeFill', 'data-welcome-fill', CHAT_CHOICES.welcomeFill),
