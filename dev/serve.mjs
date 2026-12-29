@@ -1,6 +1,7 @@
 // Local preview server: serves the built widget and the Default design system, no backend.
 //   /embed/v1/*  -> dist/embed/v1  (run `pnpm build` first)
-//   /ds/*        -> the CDN layout: ../platform-tenanthemes/dist/ds when built, else the tenant-themes package, else design-tokens
+//   /ds/*        -> the CDN layout: the Default system from the design-tokens package
+//   /fonts/*     -> the design-tokens package's web fonts (Default's Brewflock Sans: /fonts/default/<sha256>.woff2)
 //   /            -> dev/index.html (and /stage.html -> ../stage.html, the page that loads the stage CDN)
 // With DASHBOARD_ORIGIN=http://localhost:3000, /ds/* and /api/embed/* come from that dashboard instead (its Studio data,
 // for example in MongoDB), so the widget shows what the Studio saved.
@@ -18,11 +19,8 @@ const port = Number(process.env.PORT ?? 5199);
 const dashboard = process.env.DASHBOARD_ORIGIN?.replace(/\/$/, '');
 const roots = {
   '/embed/v1/': join(root, 'dist/embed/v1'),
-  '/ds/': [
-    join(root, '../platform-tenanthemes/dist/ds'),
-    join(root, 'node_modules/@brewflocktechnologies-ui/tenant-themes/dist/ds'),
-    join(root, 'node_modules/@brewflocktechnologies-ui/design-tokens/dist/ds'),
-  ],
+  '/ds/': join(root, 'node_modules/@brewflocktechnologies-ui/design-tokens/dist/ds'),
+  '/fonts/': join(root, 'node_modules/@brewflocktechnologies-ui/design-tokens/dist/fonts'),
   '/': join(root, 'dev'),
 };
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.woff2': 'font/woff2', '.svg': 'image/svg+xml' };

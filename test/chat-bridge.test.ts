@@ -3,7 +3,7 @@
  * fake timers. What the panel would receive is read from the `post` callback.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ChatBridge, DELIVERED_EVERY_MS, POLL_CLOSED_MS, POLL_LIVE_MS, POLL_MS, reasonOf, RENEW_SHARE, RETRY_MS, SEND_ATTEMPTS, SOUND_EVERY_MS, TYPING_EVERY_MS, TYPING_IDLE_MS, type ChatApi } from '../src/chat/bridge';
+import { ChatBridge, DELIVERED_EVERY_MS, POLL_CLOSED_MS, POLL_HIDDEN_MS, POLL_LIVE_MS, POLL_MS, reasonOf, RENEW_SHARE, RETRY_MS, SEND_ATTEMPTS, SOUND_EVERY_MS, TYPING_EVERY_MS, TYPING_IDLE_MS, type ChatApi } from '../src/chat/bridge';
 import { CoreError, type ChatConversation, type ChatMessage, type ChatMessagePage, type ChatSession } from '../src/chat/client';
 import type { ChatMessageView, LoaderMessage } from '../src/protocol';
 
@@ -500,21 +500,25 @@ describe('reading the conversation', () => {
     expect(shown().map((m) => m.text)).toEqual(['Hi', 'While you were away']);
   });
 
-  it('does not read at all while the page is hidden, and reads at once when it is shown', async () => {
+  it(`reads only every ${POLL_HIDDEN_MS / 1000} s while the page is hidden, and at once (and at the fast pace) when it is shown`, async () => {
     core.seed(['Hi']);
     await openAndReady();
     visible = false;
     document.dispatchEvent(new Event('visibilitychange'));
     const reads = core.calls('conversation').length;
-    await advance(POLL_MS * 10);
-    expect(core.calls('conversation')).toHaveLength(reads);
+    await advance(POLL_MS * 5);
+    expect(core.calls('conversation')).toHaveLength(reads); // not at the fast pace
     core.say('Hello?');
+    await advance(POLL_HIDDEN_MS);
+    expect(core.calls('conversation').length).toBeGreaterThan(reads);
+    expect(shown().map((m) => m.text)).toEqual(['Hi', 'Hello?']); // found while hidden
+    const hiddenReads = core.calls('conversation').length;
     visible = true;
     document.dispatchEvent(new Event('visibilitychange'));
     await settle();
-    expect(shown().map((m) => m.text)).toEqual(['Hi', 'Hello?']);
+    expect(core.calls('conversation').length).toBeGreaterThan(hiddenReads); // at once
     await advance(POLL_MS);
-    expect(core.calls('conversation').length).toBeGreaterThan(reads + 1);
+    expect(core.calls('conversation').length).toBeGreaterThan(hiddenReads + 1); // fast again
   });
 
   it(`reads every ${POLL_LIVE_MS / 1000} s while realtime is live, a push (refresh) reads at once, and drops back to ${POLL_MS / 1000} s`, async () => {
@@ -1004,6 +1008,76 @@ describe('sound and the unread badge', () => {
     expect(unread).toEqual([]);
   });
 
+  const hide = () => {
+    visible = false;
+    document.dispatchEvent(new Event('visibilitychange'));
+  };
+  const show = () => {
+    visible = true;
+    document.dispatchEvent(new Event('visibilitychange'));
+  };
+
+  it('chimes in a hidden tab: the slow read finds the agent message, counts it unread when the panel is closed, and turns the delivered tick', async () => {
+    core.seed(['Old']);
+    const b = listen();
+    await openAndReady(b);
+    b.setOpen(false);
+    hide();
+    core.say('While you were in another tab');
+    await advance(POLL_HIDDEN_MS);
+    expect(chimes).toBe(1);
+    expect(unread.at(-1)).toBe(1);
+    expect(core.calls('markDelivered').at(-1)?.[1]).toBe(2);
+    show();
+    await settle();
+    expect(chimes).toBe(1); // not again for the same message
+  });
+
+  it('chimes in a hidden tab with the panel open, but does not mark it read until the page is shown', async () => {
+    core.seed(['Old']);
+    const b = listen();
+    await openAndReady(b);
+    expect(core.readCursor).toBe(1);
+    hide();
+    core.say('Reply');
+    await advance(POLL_HIDDEN_MS);
+    expect(chimes).toBe(1);
+    expect(core.readCursor).toBe(1);
+    show();
+    await settle();
+    expect(core.readCursor).toBe(2);
+    expect(chimes).toBe(1);
+  });
+
+  it('a realtime push chimes at once in a hidden tab, without waiting for the slow read', async () => {
+    core.seed(['Old']);
+    const b = listen();
+    await openAndReady(b);
+    b.setLive(true);
+    hide();
+    core.say('Pushed');
+    b.refresh();
+    await settle();
+    expect(chimes).toBe(1);
+    expect(core.calls('markDelivered').at(-1)?.[1]).toBe(2);
+    expect(core.readCursor).toBe(1);
+  });
+
+  it(`keeps reading every ${POLL_HIDDEN_MS / 1000} s while hidden, and stops when the conversation is closed`, async () => {
+    core.seed(['Old']);
+    const b = listen();
+    await openAndReady(b);
+    hide();
+    const reads = core.calls('conversation').length;
+    await advance(POLL_HIDDEN_MS * 3);
+    expect(core.calls('conversation').length).toBeGreaterThanOrEqual(reads + 3);
+    core.thread = { ...core.thread!, lifecycle: 'CLOSED' };
+    await advance(POLL_HIDDEN_MS);
+    const closed = core.calls('conversation').length;
+    await advance(POLL_HIDDEN_MS * 4);
+    expect(core.calls('conversation')).toHaveLength(closed);
+  });
+
   it('chimes once for each new agent message, open or closed, and never twice for the same one', async () => {
     core.seed(['Old']);
     const b = listen();
@@ -1100,7 +1174,7 @@ describe('reading while the panel is closed', () => {
     expect(reads()).toBe(before + 3);
   });
 
-  it('does not read before the first opening, when the conversation is closed, or while the page is hidden', async () => {
+  it('does not read before the first opening, or when the conversation is closed', async () => {
     core.seed(['Hi']);
     const b = make();
     await advance(POLL_CLOSED_MS * 3);
@@ -1112,8 +1186,10 @@ describe('reading while the panel is closed', () => {
     visible = false;
     document.dispatchEvent(new Event('visibilitychange'));
     const reads = core.calls('conversation').length;
-    await advance(POLL_CLOSED_MS * 5);
+    await advance(POLL_CLOSED_MS); // hidden: slower than the closed-panel pace
     expect(core.calls('conversation')).toHaveLength(reads);
+    await advance(POLL_HIDDEN_MS);
+    expect(core.calls('conversation').length).toBeGreaterThan(reads);
     visible = true;
     document.dispatchEvent(new Event('visibilitychange'));
     await settle();
