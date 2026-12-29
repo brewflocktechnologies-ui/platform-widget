@@ -11,8 +11,10 @@
  *   by `clientMessageId`) after them. A send is retried (3 attempts) with the SAME `clientMessageId`, so the server
  *   stores it once; after that it is marked failed.
  * - It reads the conversation every 3 s while the panel is open and the page visible, every 15 s while the panel is
- *   closed (after the first opening), every 30 s while the panel's realtime connection is live (a push asks for a
- *   read right away), and never while the page is hidden or the conversation is closed.
+ *   closed (after the first opening), every 30 s while the panel's realtime connection is live or the page is hidden
+ *   (a push asks for a read right away, hidden or not), and never while the conversation is closed. A hidden page
+ *   still hears: the chime, the unread count and the delivered receipt work in a background tab; only the read
+ *   receipt waits until the page is visible.
  * - A new agent message (never history, never the visitor's own) plays `sound` (at most one per 1.5 s) and, while the
  *   panel is closed, counts on `onUnread`. Receipts: the visitor's own messages carry a `status` (sent, delivered,
  *   seen) from the agent's cursors; the highest agent `seq` received goes to core's delivered cursor; the visitor's
@@ -34,6 +36,8 @@ export const POLL_MS = 3000;
 export const POLL_LIVE_MS = 30_000;
 /** Reading while the panel is closed, without realtime. */
 export const POLL_CLOSED_MS = 15_000;
+/** Reading while the page is hidden (a background tab): often enough to chime soon, rare enough to cost little. */
+export const POLL_HIDDEN_MS = 30_000;
 export const TYPING_EVERY_MS = 2000;
 export const TYPING_IDLE_MS = 4000;
 export const DELIVERED_EVERY_MS = 2000;
@@ -452,15 +456,16 @@ export class ChatBridge {
     return (this.#options.isVisible ?? (() => document.visibilityState !== 'hidden'))();
   }
 
-  /** Reading makes sense: a session, an open conversation, a visible page. */
+  /** Reading makes sense: a session and an open conversation. A hidden page reads too (slowly): its tab must still chime. */
   get #active(): boolean {
-    return !this.#disposed && this.#phase === 'ready' && this.#conversation?.lifecycle === 'OPEN' && this.#visible;
+    return !this.#disposed && this.#phase === 'ready' && this.#conversation?.lifecycle === 'OPEN';
   }
 
   #schedulePoll(): void {
     clearTimeout(this.#pollTimer);
     if (!this.#active) return;
-    this.#pollTimer = setTimeout(() => void this.#pollNow(), this.#live ? POLL_LIVE_MS : this.#open ? POLL_MS : POLL_CLOSED_MS);
+    const wait = !this.#visible ? POLL_HIDDEN_MS : this.#live ? POLL_LIVE_MS : this.#open ? POLL_MS : POLL_CLOSED_MS;
+    this.#pollTimer = setTimeout(() => void this.#pollNow(), wait);
   }
 
   /** One read at a time; a call during a read causes one more after it. */
@@ -513,10 +518,9 @@ export class ChatBridge {
   }
 
   readonly #onVisibility = (): void => {
-    if (this.#visible) {
-      void this.#pollNow();
-      this.#schedulePoll();
-    } else clearTimeout(this.#pollTimer);
+    // Shown: read at once (and mark read). Hidden: carry on, at the slow pace.
+    if (this.#visible) void this.#pollNow();
+    this.#schedulePoll();
   };
 
   // ---- sending ----
