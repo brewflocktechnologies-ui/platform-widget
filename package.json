@@ -13,7 +13,7 @@
     "./server": "./src/server.ts"
   },
   "scripts": {
-    "build": "vite build && vite build -c vite.loader.config.ts",
+    "build": "node scripts/gen-fallback-design.mjs && vite build && vite build -c vite.loader.config.ts",
     "size": "size-limit",
     "test": "vitest run && size-limit",
     "typecheck": "tsc -p tsconfig.json",
